@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@source "./**/*.{ts,tsx}";
+
+:root {
+  color-scheme: light;
+  --app-font: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --primary: #0f766e;
+  --primary-hover: #23847c;
+  --primary-foreground: #ffffff;
+  --primary-light: #0f766e0f;
+
+  --background: #f4f4f6;
+  --surface: #ffffff;
+  --foreground: #2c2c2c;
+  --muted: #707070;
+  --border: #ededf0;
+  --border-strong: #e2e2e6;
+  --tab-rail: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --surface-overlay: #ffffff;
+  --elevation-popover: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --elevation-modal: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --item-hover: #f4f4f6;
+  --chart-fill: var(--primary);
+  --secondary: #e7e8ec;
+  --secondary-hover: #dbdce2;
+  --tab-selected: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --background-hover: #e7e7ea;
+  --surface-hover: #f8f8fa;
+  --button-hover-surface: #f1f1f3;
+  --button-hover-page: #e4e4e7;
+  --button-hover: var(--button-hover-page);
+  --shadow-segment-track: inset 0 0 0 1px rgb(0 0 0 / 0.05), inset 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-segment-thumb: 0 0 0 1px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+  --ring-focus: rgb(15 118 110 / 0.12);
+  --border-focus: var(--primary);
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --font-sans: var(--app-font);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-light: var(--primary-light);
+  --color-background: var(--background);
+  --color-background-hover: var(--background-hover);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-item-hover: var(--item-hover);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-tab-rail: var(--tab-rail);
+  --color-chart-fill: var(--chart-fill);
+  --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-button-hover: var(--button-hover);
+  --color-tab-selected: var(--tab-selected);
+  --border-color-focus: var(--border-focus);
+  --ring-color-focus: var(--ring-focus);
+  --shadow-popover: var(--elevation-popover);
+  --shadow-modal: var(--elevation-modal);
+  --shadow-segment-track: var(--shadow-segment-track);
+  --shadow-segment-thumb: var(--shadow-segment-thumb);
+}
+
+.bg-surface *,
+.bg-surface-overlay * { --button-hover: var(--button-hover-surface); }
+.bg-surface .bg-background *,
+[class~="hover:bg-item-hover"]:hover * { --button-hover: var(--button-hover-page); }
+
+* { --scrollbar-thumb: transparent; }
+*:hover { --scrollbar-thumb: color-mix(in srgb, var(--foreground) 16%, transparent); }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--foreground) 40%, transparent); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  *:hover { scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent; }
+}
+.scrollbar-clean { scrollbar-width: none; }
+.scrollbar-clean::-webkit-scrollbar { display: none; }
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer components {
+  :root {
+    --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  dialog.drawer {
+    margin: 0 0 0 auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    width: min(28rem, 100vw);
+    max-width: 100vw;
+    translate: 100% 0;
+    transition: translate 0.35s var(--ease-sheet), overlay 0.35s allow-discrete, display 0.35s allow-discrete;
+  }
+  dialog.drawer[open] {
+    translate: 0 0;
+    transition: translate 0.5s var(--ease-sheet), overlay 0.5s allow-discrete, display 0.5s allow-discrete;
+  }
+  @starting-style { dialog.drawer[open] { translate: 100% 0; } }
+  dialog.drawer::backdrop {
+    background: rgb(0 0 0 / 0);
+    transition: background 0.35s var(--ease-sheet), overlay 0.35s allow-discrete, display 0.35s allow-discrete;
+  }
+  dialog.drawer[open]::backdrop {
+    background: rgb(0 0 0 / 0.15);
+    transition: background 0.5s var(--ease-sheet), overlay 0.5s allow-discrete, display 0.5s allow-discrete;
+  }
+  @starting-style { dialog.drawer[open]::backdrop { background: rgb(0 0 0 / 0); } }
+
+  dialog.modal {
+    opacity: 0;
+    scale: 0.95;
+    transition: opacity 0.1s ease-in, scale 0.1s ease-in, overlay 0.1s allow-discrete, display 0.1s allow-discrete;
+  }
+  dialog.modal[open] {
+    opacity: 1;
+    scale: 1;
+    transition: opacity 0.15s ease-out, scale 0.15s ease-out, overlay 0.15s allow-discrete, display 0.15s allow-discrete;
+  }
+  @starting-style { dialog.modal[open] { opacity: 0; scale: 0.95; } }
+  dialog.modal::backdrop {
+    background: rgb(0 0 0 / 0);
+    transition: background 0.1s ease-in, overlay 0.1s allow-discrete, display 0.1s allow-discrete;
+  }
+  dialog.modal[open]::backdrop {
+    background: rgb(0 0 0 / 0.3);
+    transition: background 0.15s ease-out, overlay 0.15s allow-discrete, display 0.15s allow-discrete;
+  }
+  @starting-style { dialog.modal[open]::backdrop { background: rgb(0 0 0 / 0); } }
+
+  [data-popover] {
+    visibility: hidden;
+    pointer-events: none;
+    opacity: 0;
+    scale: 0.95;
+    translate: 0 -4px;
+    transform-origin: top left;
+    transition: opacity 0.1s ease-in, scale 0.1s ease-in, translate 0s linear 0.1s, visibility 0s linear 0.1s;
+  }
+  [data-popover][data-flip] { translate: 0 4px; transform-origin: bottom left; }
+  [data-popover][data-open] {
+    visibility: visible;
+    pointer-events: auto;
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+    transition: opacity 0.15s ease-out, scale 0.15s ease-out, translate 0.15s ease-out, visibility 0s;
+  }
+
+  [data-toast] {
+    opacity: 0;
+    translate: 0 calc(-100% - 1rem);
+    transition: opacity 0.2s ease-in, translate 0.2s ease-in;
+  }
+  @media (min-width: 40rem) { [data-toast] { translate: 0 calc(100% + 1.5rem); } }
+  [data-toast][data-shown] {
+    opacity: 1;
+    translate: 0 0;
+    transition: opacity 0.3s ease-out, translate 0.3s ease-out;
+  }
+
+  [role="tooltip"] { opacity: 0; transition: opacity 0.1s ease-in; }
+  [role="tooltip"][data-shown] { opacity: 1; transition: opacity 0.1s ease-out; }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog.drawer, dialog.drawer[open], dialog.modal, dialog.modal[open] { translate: 0 0; scale: 1; }
+    [data-popover], [data-popover][data-flip], [data-toast] { scale: 1; translate: 0 0; }
+  }
+
+  .leaflet-container { font: inherit; }
+}
+
+:where(a, button, summary, [role="button"]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}

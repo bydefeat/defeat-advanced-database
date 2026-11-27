@@ -1,0 +1,47 @@
+{
+  "name": "peakdata",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@mikro-orm/core": "^7.2.12",
+    "@mikro-orm/mongodb": "^7.2.12",
+    "@mikro-orm/postgresql": "^7.2.12",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/schedule": "^12.0.4",
+    "apexcharts": "^8.9.1",
+    "csv-parse": "^7.0.3",
+    "hono": "^4.13.22",
+    "htmx-ext-sse": "^2.2.4",
+    "htmx.org": "^2.0.11",
+    "leaflet": "^1.9.4",
+    "lucide-static": "^1.81.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@swc/cli": "^0.8.2",
+    "@swc/core": "^1.16.22",
+    "@tailwindcss/cli": "^4.3.5",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "chokidar": "^6.0.0",
+    "concurrently": "^10.0.7",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "cluster:up": "node infra/cluster.ts up",
+    "cluster:down": "node infra/cluster.ts down",
+    "cluster:status": "node infra/cluster.ts status",
+    "cluster:reset": "node infra/cluster.ts reset",
+    "build:js": "swc src -d dist --strip-leading-paths",
+    "build:css": "tailwindcss -i src/styles.css -o public/app.css --minify",
+    "build": "pnpm build:js && pnpm build:css",
+    "dev": "pnpm build && concurrently -k -n js,css,app \"swc src -d dist --strip-leading-paths -w\" \"tailwindcss -i src/styles.css -o public/app.css --watch\" \"node --watch dist/main.js\"",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p ."
+  }
+}

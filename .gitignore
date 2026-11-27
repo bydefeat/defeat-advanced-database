@@ -1,0 +1,6 @@
+node_modules
+dist
+.cluster
+public/app.css
+storage
+.env
