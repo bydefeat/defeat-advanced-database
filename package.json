@@ -37,6 +37,7 @@
     "cluster:down": "node infra/cluster.ts down",
     "cluster:status": "node infra/cluster.ts status",
     "cluster:reset": "node infra/cluster.ts reset",
+    "seed": "node infra/seed.ts",
     "build:js": "swc src -d dist --strip-leading-paths",
     "build:css": "tailwindcss -i src/styles.css -o public/app.css --minify",
     "build": "pnpm build:js && pnpm build:css",

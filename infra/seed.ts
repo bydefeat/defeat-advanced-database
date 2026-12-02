@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync, writeFileSync, rmSync, mkdtempSync, mkdirSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parse } from 'csv-parse/sync';
 import { REGIONS, config } from '../src/config.ts';
@@ -50,32 +50,51 @@ function mapped(table: Record<string, string>, value: string, what: string) {
   return out;
 }
 
-const provinceOf = (id: number) => PROVINCES[(id - 1) % PROVINCES.length];
+const FARM_SLOTS = [82, 83, 87, 86, 82, 83, 87, 79, 66, 56, 24, 14];
+const MARKET_SLOTS = [79, 79, 79, 82, 83, 1, 1, 31, 48, 46];
+const province = (id: number) => PROVINCES.find((p) => p.id === id)!;
+const slotOf = (slots: number[], id: number) => province(slots[(id - 1) % slots.length]);
 const num = (value: string) => (value === '' ? null : Number(value));
 const bool = (value: string) => value.toLowerCase() === 'true';
 const stamp = (value: string) => (value ? `${value.replace(' ', 'T')}${TZ}` : null);
 const regionCode = (region: number) => REGIONS.find((r) => r.id === region)!.code;
 
 const farms = csv('farm').map((r) => {
-  const p = provinceOf(Number(r.id));
+  const p = slotOf(FARM_SLOTS, Number(r.id));
   return { region_id: p.region, id: Number(r.id), name: r.name, owner: r.owner || null, province_id: p.id, certification: mapped(CERTIFICATION, r.certification, 'certification'), area_ha: num(r.area_ha) };
 });
 const farmById = new Map(farms.map((f) => [f.id, f]));
 
 const warehouses = csv('warehouse').map((r) => {
-  const p = provinceOf(Number(r.id));
+  const p = slotOf(MARKET_SLOTS, Number(r.id));
   return { region_id: p.region, id: Number(r.id), name: r.name, province_id: p.id, capacity_kg: num(r.capacity_kg), cold_storage: bool(r.cold_storage) };
 });
 const warehouseById = new Map(warehouses.map((w) => [w.id, w]));
 
 const oldCode = new Map<string, string>();
+const firstUse = new Map<number, string>();
+const used = (batchId: string, day: string) => {
+  const id = Number(batchId);
+  if (day && (!firstUse.has(id) || day < firstUse.get(id)!)) firstUse.set(id, day);
+};
+const orderDay = new Map(csv('orders').map((r) => [Number(r.id), r.order_date.slice(0, 10)]));
+const departDay = new Map(csv('shipment').map((r) => [Number(r.id), (r.depart_at ?? '').slice(0, 10)]));
+for (const r of csv('order_item')) used(r.batch_id, orderDay.get(Number(r.order_id)) ?? '');
+for (const r of csv('shipment_item')) used(r.batch_id, departDay.get(Number(r.shipment_id)) ?? '');
+const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+let harvestFixed = 0;
 const batches = csv('batch').map((r) => {
   const farm = farmById.get(Number(r.farm_id))!;
   const id = Number(r.id);
-  const batch_code = `LOT-${regionCode(farm.region_id)}-${r.harvest_date.replaceAll('-', '')}-${String(id).padStart(6, '0')}`;
+  const first = firstUse.get(id);
+  const harvest_date = first && first <= r.harvest_date ? dayBefore(first) : r.harvest_date;
+  if (harvest_date !== r.harvest_date) harvestFixed++;
+  const batch_code = `LOT-${regionCode(farm.region_id)}-${harvest_date.replaceAll('-', '')}-${String(id).padStart(6, '0')}`;
   oldCode.set(r.batch_code, batch_code);
-  return { region_id: farm.region_id, id, batch_code, fruit_id: Number(r.fruit_id), farm_id: farm.id, harvest_date: r.harvest_date, qty_kg: Number(r.qty_kg), cost_per_kg: num(r.cost_per_kg) };
+  return { region_id: farm.region_id, id, batch_code, fruit_id: Number(r.fruit_id), farm_id: farm.id, harvest_date, qty_kg: Number(r.qty_kg), cost_per_kg: num(r.cost_per_kg) };
 });
+console.log(`batch: ${harvestFixed} harvest dates moved before their first order or shipment`);
 const batchById = new Map(batches.map((b) => [b.id, b]));
 const batchByCode = new Map(batches.map((b) => [b.batch_code, b]));
 
@@ -91,7 +110,7 @@ const inventory = csv('inventory').map((r) => {
 });
 
 const customers = csv('customer').map((r) => {
-  const p = provinceOf(Number(r.id));
+  const p = slotOf(MARKET_SLOTS, Number(r.id));
   const street = r.address.split(',').slice(0, -1).join(',').trim();
   return { region_id: p.region, id: Number(r.id), name: r.name, type: mapped(CUSTOMER_TYPE, r.type, 'customer type'), phone: r.phone || null, address: street ? `${street}, ${p.name}` : p.name, province_id: p.id };
 });
@@ -207,13 +226,24 @@ const gps = jsonl('gps_tracks').map((d) => {
   if (!shipment) throw new Error(`gps ${d._id}: unknown shipment`);
   return { ...d, region_id: shipment.region_id };
 });
+const storedOf = new Map<number, { warehouse_id: number; region_id: number }[]>();
+for (const i of inventory) storedOf.set(i.batch_id, [...(storedOf.get(i.batch_id) ?? []), { warehouse_id: i.warehouse_id, region_id: i.region_id }]);
+const shippedOf = new Map<number, (typeof shipments)[number][]>();
+for (const it of shipmentItems) {
+  const s = shipmentById.get(it.shipment_id)!;
+  if (s.depart_at) shippedOf.set(it.batch_id, [...(shippedOf.get(it.batch_id) ?? []), s]);
+}
 const trace = jsonl('traceability').map((d) => {
   const code = oldCode.get(d.batch_code);
   const batch = code ? batchByCode.get(code) : undefined;
   if (!batch) throw new Error(`trace ${d._id}: unknown batch`);
   const farm = farmById.get(batch.farm_id)!;
-  const province = PROVINCES.find((p) => p.id === farm.province_id)!;
-  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, farm: { ...d.farm, province: province.name, certification: farm.certification } };
+  const timeline = [
+    ...d.timeline.map((e: any) => (e.event === 'harvested' ? { ...e, t: `${batch.harvest_date}T07:00:00Z` } : e)),
+    ...(storedOf.get(batch.id) ?? []).map((w) => ({ t: `${batch.harvest_date}T08:00:00Z`, event: 'stored', warehouse_id: w.warehouse_id, region_id: w.region_id })),
+    ...(shippedOf.get(batch.id) ?? []).map((s) => ({ t: new Date(s.depart_at!).toISOString(), event: 'shipped', shipment_id: s.id, region_id: s.region_id })),
+  ].sort((a, b) => a.t.localeCompare(b.t));
+  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, harvest: { ...d.harvest, date: batch.harvest_date }, farm: { ...d.farm, province: province(farm.province_id).name, certification: farm.certification }, timeline };
 });
 const reviews = jsonl('reviews').map((d) => {
   const customer = customerById.get(d.customer_id);
@@ -221,6 +251,32 @@ const reviews = jsonl('reviews').map((d) => {
   if (!customer || !code) throw new Error(`review ${d._id}: unknown customer or batch`);
   return { ...d, region_id: customer.region_id, batch_code: code, rating: Number(d.rating), created_at: date(d.created_at) };
 });
+
+function placeholderPdf(title: string, file: string) {
+  const text = [title, `File: ${file}`, 'Tep minh hoa - du lieu gia lap cho do an PeakData, khong phai chung nhan that.'].map((line) => line.replace(/[^ -~]/g, '?').replace(/[()\\]/g, '\\$&'));
+  const stream = `BT /F1 14 Tf 60 780 Td ${text.map((line, i) => `${i ? '0 -24 Td ' : ''}(${line}) Tj`).join(' ')} ET`;
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((body, i) => {
+    const at = pdf.length;
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return pdf;
+}
+
+const storageRoot = resolve(ROOT, config.storageDir);
+let placeholders = 0;
+for (const doc of trace.flatMap((t) => t.documents ?? [])) {
+  const target = resolve(storageRoot, doc.file);
+  if (!target.startsWith(storageRoot) || existsSync(target)) continue;
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, placeholderPdf(`${doc.type} certificate (sample)`, doc.file), 'latin1');
+  placeholders++;
+}
+console.log(`storage: ${placeholders} placeholder documents written to ${storageRoot}`);
 
 const dir = mkdtempSync(join(tmpdir(), 'peakdata-seed-'));
 try {
