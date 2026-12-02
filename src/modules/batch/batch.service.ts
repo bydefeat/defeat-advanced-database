@@ -25,7 +25,7 @@ export class BatchService {
     const where: string[] = [];
     const params: unknown[] = [];
     if (filter.fruitId) (where.push('b.fruit_id = ?'), params.push(filter.fruitId));
-    if (filter.q) (where.push('b.batch_code ilike ?'), params.push(`%${filter.q}%`));
+    if (filter.q) (where.push('b.batch_code ilike ?'), params.push(`%${filter.q.replace(/[\\%_]/g, '\\$&')}%`));
     const limit = Math.min(filter.limit ?? 50, 200);
     const sql = `${BATCH_SELECT} ${where.length ? 'where ' + where.join(' and ') : ''} order by b.harvest_date desc, b.id desc limit ${limit}`;
     const res = filter.regionId
@@ -37,11 +37,11 @@ export class BatchService {
 
   async suggest(q: string) {
     if (q.length < 2) return [];
-    const { rows } = await this.router.readAll<{ batch_code: string; fruit: string; qty_kg: number }>(
-      `select b.batch_code, f.name_vi fruit, b.qty_kg from batch b join fruit f on f.id = b.fruit_id where b.batch_code ilike ? order by b.harvest_date desc limit 8`,
-      [`%${q}%`],
+    const { rows } = await this.router.readAll<{ batch_code: string; fruit: string; qty_kg: number; harvest_date: string }>(
+      `select b.batch_code, f.name_vi fruit, b.qty_kg, b.harvest_date from batch b join fruit f on f.id = b.fruit_id where b.batch_code ilike ? order by b.harvest_date desc limit 8`,
+      [`%${q.replace(/[\\%_]/g, '\\$&')}%`],
     );
-    return rows.slice(0, 12);
+    return rows.sort((a, b) => String(b.harvest_date).localeCompare(String(a.harvest_date))).slice(0, 12);
   }
 
   async refOf(code: string) {
@@ -50,9 +50,28 @@ export class BatchService {
   }
 
   async byCode(code: string): Promise<BatchRow> {
-    const { rows } = await this.router.readAll<BatchRow>(`${BATCH_SELECT} where b.batch_code = ?`, [code]);
+    const sql = `${BATCH_SELECT} where b.batch_code = ?`;
+    const regionId = REGIONS.find((r) => code.startsWith(`LOT-${r.code}-`))?.id;
+    const routed = regionId ? (await this.router.read<BatchRow>(regionId, sql, [code])).map((r) => ({ ...r, region_id: regionId })) : [];
+    const rows = routed.length ? routed : (await this.router.readAll<BatchRow>(sql, [code])).rows;
     if (!rows[0]) throw new NotFoundException(`Không tìm thấy lô ${code}`);
     return rows[0];
+  }
+
+  async codes(refs: { batch_region_id: number; batch_id: number }[]) {
+    const byRegion = Map.groupBy(refs, (r) => Number(r.batch_region_id));
+    const out = new Map<string, { batch_code: string; fruit: string }>();
+    await Promise.all(
+      [...byRegion].map(async ([regionId, list]) => {
+        const rows = await this.router.read<{ id: number; batch_code: string; fruit: string }>(
+          regionId,
+          'select b.id, b.batch_code, f.name_vi fruit from batch b join fruit f on f.id = b.fruit_id where b.region_id = ? and b.id in (?)',
+          [regionId, list.map((r) => Number(r.batch_id))],
+        );
+        for (const r of rows) out.set(`${regionId}:${r.id}`, { batch_code: r.batch_code, fruit: r.fruit });
+      }),
+    );
+    return out;
   }
 
   async harvest(input: { farmRegionId: number; farmId: number; fruitId: number; harvestDate: Date; qtyKg: number; costPerKg?: number }) {

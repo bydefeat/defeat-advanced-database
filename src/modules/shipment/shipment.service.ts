@@ -3,6 +3,7 @@ import { DataRouter } from '@/core/database/data-router.service.js';
 import { OutboxService } from '@/core/outbox/outbox.service.js';
 import { InventoryService } from '@/modules/inventory/inventory.service.js';
 import { OrderService } from '@/modules/order/order.service.js';
+import { BatchService } from '@/modules/batch/batch.service.js';
 import { Shipment, ShipmentItem, SHIPMENT_STATUS } from './shipment.entity.js';
 import type { GpsPoint } from './gps.entity.js';
 
@@ -27,6 +28,7 @@ export class ShipmentService {
     private readonly outbox: OutboxService,
     private readonly inventory: InventoryService,
     private readonly orders: OrderService,
+    private readonly batches: BatchService,
   ) {}
 
   async list(status?: string) {
@@ -36,9 +38,11 @@ export class ShipmentService {
   }
 
   async get(regionId: number, id: number) {
-    const [s] = await this.router.read<ShipmentRow>(regionId, `${SHIPMENT_SELECT} where s.region_id = ? and s.id = ?`, [regionId, id]);
+    const [[s], items] = await Promise.all([
+      this.router.read<ShipmentRow>(regionId, `${SHIPMENT_SELECT} where s.region_id = ? and s.id = ?`, [regionId, id]),
+      this.router.read<ShipmentItemRow>(regionId, 'select batch_region_id, batch_id, qty_kg from shipment_item where region_id = ? and shipment_id = ?', [regionId, id]),
+    ]);
     if (!s) throw new NotFoundException(`Không tìm thấy chuyến CH-${regionId}-${id}`);
-    const items = await this.router.read<ShipmentItemRow>(regionId, 'select batch_region_id, batch_id, qty_kg from shipment_item where region_id = ? and shipment_id = ?', [regionId, id]);
     return { ...s, region_id: regionId, items };
   }
 
@@ -56,9 +60,10 @@ export class ShipmentService {
   }
 
   private async batchCodes(items: { batch_region_id: number; batch_id: number }[]) {
+    const found = await this.batches.codes(items);
     const codes = new Map<string, string>();
     for (const it of items) {
-      const [b] = await this.router.read<{ batch_code: string }>(it.batch_region_id, 'select batch_code from batch where region_id = ? and id = ?', [it.batch_region_id, it.batch_id]);
+      const b = found.get(`${it.batch_region_id}:${it.batch_id}`);
       if (!b) throw new BadRequestException(`Không tìm thấy lô ${it.batch_region_id}:${it.batch_id}`);
       codes.set(`${it.batch_region_id}:${it.batch_id}`, b.batch_code);
     }
@@ -66,10 +71,10 @@ export class ShipmentService {
   }
 
   async dispatch(input: { orderRegionId: number; orderId: number; warehouseRegionId: number; warehouseId: number; vehicleId?: number }) {
-    const order = await this.orders.get(input.orderRegionId, input.orderId);
+    const [order] = await Promise.all([this.orders.get(input.orderRegionId, input.orderId), this.router.assertExists('warehouse', input.warehouseRegionId, input.warehouseId)]);
     if (order.status !== 'processing') throw new BadRequestException(`Chỉ tạo chuyến cho đơn đang chuẩn bị`);
-    await this.router.assertExists('warehouse', input.warehouseRegionId, input.warehouseId);
-    const codes = await this.batchCodes(order.items);
+    const codes = new Map(order.items.map((it) => [`${it.batch_region_id}:${it.batch_id}`, it.batch_code]));
+    if ([...codes.values()].some((c) => !c)) throw new BadRequestException('Đơn có lô không còn tồn tại');
 
     const shipment = await this.router.em(input.warehouseRegionId).transactional(async (em) => {
       const s = em.create(Shipment, {

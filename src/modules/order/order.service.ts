@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataRouter } from '@/core/database/data-router.service.js';
 import { InventoryService } from '@/modules/inventory/inventory.service.js';
+import { BatchService } from '@/modules/batch/batch.service.js';
 import { Order, OrderItem, type OrderStatus } from './order.entity.js';
 
 export type OrderRow = { id: number; customer_id: number; customer: string; order_date: string; status: OrderStatus; total_vnd: number; items: number };
@@ -17,7 +18,7 @@ const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 @Injectable()
 export class OrderService {
-  constructor(private readonly router: DataRouter, private readonly inventory: InventoryService) {}
+  constructor(private readonly router: DataRouter, private readonly inventory: InventoryService, private readonly batches: BatchService) {}
 
   async list(filter: { status?: OrderStatus; regionId?: number; page?: number }) {
     const size = 30;
@@ -45,25 +46,26 @@ export class OrderService {
   }
 
   async get(regionId: number, id: number) {
-    const [order] = await this.router.read<OrderRow>(regionId,
-      `select o.id, o.customer_id, c.name customer, o.order_date, o.status, o.total_vnd, 0 items
-       from orders o join customer c on c.region_id = o.region_id and c.id = o.customer_id where o.region_id = ? and o.id = ?`, [regionId, id]);
+    const [[order], items] = await Promise.all([
+      this.router.read<OrderRow>(regionId,
+        `select o.id, o.customer_id, c.name customer, o.order_date, o.status, o.total_vnd, 0 items
+         from orders o join customer c on c.region_id = o.region_id and c.id = o.customer_id where o.region_id = ? and o.id = ?`, [regionId, id]),
+      this.router.read<OrderItemRow>(regionId, 'select batch_region_id, batch_id, qty_kg, price_per_kg from order_item where region_id = ? and order_id = ?', [regionId, id]),
+    ]);
     if (!order) throw new NotFoundException(`Không tìm thấy đơn DH-${regionId}-${id}`);
-    const items = await this.router.read<OrderItemRow>(regionId, 'select batch_region_id, batch_id, qty_kg, price_per_kg from order_item where region_id = ? and order_id = ?', [regionId, id]);
-    const withCodes = await Promise.all(
-      items.map(async (it) => {
-        const [b] = await this.router.read<{ batch_code: string; fruit: string }>(it.batch_region_id, 'select b.batch_code, f.name_vi fruit from batch b join fruit f on f.id = b.fruit_id where b.region_id = ? and b.id = ?', [it.batch_region_id, it.batch_id]).catch(() => []);
-        return { ...it, batch_code: b?.batch_code ?? null, fruit: b?.fruit ?? null };
-      }),
-    );
+    const codes = await this.batches.codes(items).catch(() => new Map<string, { batch_code: string; fruit: string }>());
+    const withCodes = items.map((it) => {
+      const b = codes.get(`${it.batch_region_id}:${it.batch_id}`);
+      return { ...it, batch_code: b?.batch_code ?? null, fruit: b?.fruit ?? null };
+    });
     return { ...order, region_id: regionId, items: withCodes };
   }
 
   async create(input: { customerRegionId: number; customerId: number; items: NewItem[] }) {
     if (!input.items.length) throw new BadRequestException('Đơn cần ít nhất một lô hàng');
-    await this.router.assertExists('customer', input.customerRegionId, input.customerId);
+    const [, stock] = await Promise.all([this.router.assertExists('customer', input.customerRegionId, input.customerId), this.inventory.availableKg(input.items)]);
     for (const it of input.items) {
-      const available = await this.inventory.availableKg(it.batchRegionId, it.batchId);
+      const available = stock.get(`${it.batchRegionId}:${it.batchId}`) ?? 0;
       if (available < it.qtyKg) throw new BadRequestException(`Lô chỉ còn ${available} kg trong kho, đơn cần ${it.qtyKg} kg`);
     }
     const total = Math.round(input.items.reduce((s, it) => s + it.qtyKg * it.pricePerKg, 0));

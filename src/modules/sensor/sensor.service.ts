@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Observable, share } from 'rxjs';
 import { DataRouter } from '@/core/database/data-router.service.js';
+import { cached } from '@/core/cache.js';
 import type { Alert, Reading } from './sensor.entity.js';
 
 export const TEMP_LIMIT_C = 8;
@@ -29,19 +30,24 @@ export class SensorService implements OnModuleDestroy {
   }
 
   tiles() {
+    return cached('sensor.tiles', 5_000, () => this.computeTiles());
+  }
+
+  private async computeTiles() {
     const since = new Date(Date.now() - 86400_000);
-    return this.col().aggregate<{ _id: { region_id: number; warehouse_id: number }; last: Reading | null; at: Date; alerts24: number }>([
-      { $match: { 'source.type': 'warehouse' } },
-      { $sort: { window_start: -1 } },
-      {
-        $group: {
-          _id: { region_id: '$region_id', warehouse_id: '$source.warehouse_id' },
-          last: { $first: { $last: '$readings' } },
-          at: { $first: '$window_start' },
-          alerts24: { $sum: { $cond: [{ $gte: ['$window_start', since] }, { $size: { $ifNull: ['$alerts', []] } }, 0] } },
-        },
-      },
-    ]).toArray();
+    const [latest, alerts] = await Promise.all([
+      this.col().aggregate<{ _id: { region_id: number; warehouse_id: number }; readings: Reading[]; at: Date }>([
+        { $match: { 'source.type': 'warehouse' } },
+        { $sort: { 'source.type': 1, region_id: 1, 'source.warehouse_id': 1, window_start: -1 } },
+        { $group: { _id: { region_id: '$region_id', warehouse_id: '$source.warehouse_id' }, readings: { $first: '$readings' }, at: { $first: '$window_start' } } },
+      ]).toArray(),
+      this.col().aggregate<{ _id: { region_id: number; warehouse_id: number }; n: number }>([
+        { $match: { 'alerts.0': { $exists: true }, window_start: { $gte: since }, 'source.type': 'warehouse' } },
+        { $group: { _id: { region_id: '$region_id', warehouse_id: '$source.warehouse_id' }, n: { $sum: { $size: '$alerts' } } } },
+      ]).toArray(),
+    ]);
+    const counts = new Map(alerts.map((a) => [`${a._id.region_id}:${a._id.warehouse_id}`, a.n]));
+    return latest.map((t) => ({ _id: t._id, at: t.at, last: t.readings?.at(-1) ?? null, alerts24: counts.get(`${t._id.region_id}:${t._id.warehouse_id}`) ?? 0 }));
   }
 
   series(regionId: number, warehouseId: number, from: Date, to: Date) {

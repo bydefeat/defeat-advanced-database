@@ -8,7 +8,8 @@ const TOOLS = resolve(ROOT, config.binariesRoot);
 const DATA = resolve(ROOT, config.clusterData);
 const PG_BIN = join(TOOLS, 'pgsql/bin');
 const MONGO_BIN = join(TOOLS, 'mongodb/bin');
-const MONGOSH = join(TOOLS, 'mongosh/bin/mongosh.exe');
+const exe = (dir: string, name: string) => join(dir, process.platform === 'win32' ? `${name}.exe` : name);
+const MONGOSH = exe(join(TOOLS, 'mongosh/bin'), 'mongosh');
 const DB = config.dbName;
 
 const PG_SHARDS = REGIONS.map((r) => ({ region: r.id, name: r.shard, port: r.pgPort, replicaPort: r.pgReplicaPort }));
@@ -16,7 +17,6 @@ const CFG_PORT = config.mongoCfgPort;
 const MONGO_SHARDS = REGIONS.map((r) => ({ region: r.id, name: r.shard, rs: `sh_${r.shard}`, port: r.mongoPort }));
 const MONGOS_PORT = Number(new URL(config.mongosUrl).port);
 
-const exe = (dir: string, name: string) => join(dir, `${name}.exe`);
 
 function run(cmd: string, args: string[], allowFail = false) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 });
@@ -45,7 +45,7 @@ const pgUp = (port: number) => run(exe(PG_BIN, 'pg_isready'), ['-h', '127.0.0.1'
 
 function pgStart(dir: string, port: number) {
   if (pgUp(port)) return;
-  const r = spawnSync(exe(PG_BIN, 'pg_ctl'), ['start', '-D', dir, '-l', join(dir, 'server.log'), '-o', `-p ${port}`, '-w', '-t', '60'], { stdio: 'ignore', timeout: 90_000 });
+  const r = spawnSync(exe(PG_BIN, 'pg_ctl'), ['start', '-D', dir, '-l', join(dir, 'server.log'), '-o', `-p ${port} -c shared_buffers=32MB -c jit=off${process.platform === 'win32' ? '' : " -c unix_socket_directories=''"}`, '-w', '-t', '60'], { stdio: 'ignore', timeout: 90_000 });
   if (r.status !== 0) throw new Error(`pg_ctl start failed for ${dir}, see ${join(dir, 'server.log')}`);
 }
 
@@ -77,7 +77,11 @@ async function pgInit() {
     pgStart(primary, s.port);
     discardPartial(replica);
     if (!existsSync(replica)) {
-      run(exe(PG_BIN, 'pg_basebackup'), ['-h', '127.0.0.1', '-p', String(s.port), '-U', 'postgres', '-D', replica, '-R', '-X', 'stream', '-c', 'fast']);
+      const slot = `${s.name}_replica`;
+      psql(s.port, ['-c', "ALTER SYSTEM SET max_slot_wal_keep_size = '1GB'"]);
+      psql(s.port, ['-c', 'SELECT pg_reload_conf()']);
+      psql(s.port, ['-c', `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${slot}'`]);
+      run(exe(PG_BIN, 'pg_basebackup'), ['-h', '127.0.0.1', '-p', String(s.port), '-U', 'postgres', '-D', replica, '-R', '-X', 'stream', '-c', 'fast', '-C', '-S', slot]);
       writeFileSync(join(replica, READY), '');
       console.log(`pg ${s.name}: replica cloned`);
     }
@@ -103,7 +107,7 @@ function mongodStart(name: string, port: number, extra: string[]) {
   if (mongoUp(port)) return;
   const dir = join(DATA, 'mongo', name);
   mkdirSync(dir, { recursive: true });
-  startDetached(exe(MONGO_BIN, 'mongod'), ['--port', String(port), '--bind_ip', '127.0.0.1', '--dbpath', dir, '--logpath', join(dir, 'mongod.log'), '--logappend', ...extra], dir);
+  startDetached(exe(MONGO_BIN, 'mongod'), ['--port', String(port), '--bind_ip', '127.0.0.1', '--dbpath', dir, '--logpath', join(dir, 'mongod.log'), '--logappend', '--wiredTigerCacheSizeGB', '0.25', ...extra], dir);
 }
 
 async function initiateRs(port: number, rs: string, configsvr = false) {
@@ -149,6 +153,7 @@ function status() {
 }
 
 const cmd = process.argv[2];
+if (process.getuid?.() === 0) throw new Error('PostgreSQL không chạy dưới root: hãy chạy bằng user thường');
 if (cmd === 'up') {
   mkdirSync(DATA, { recursive: true });
   await pgInit();

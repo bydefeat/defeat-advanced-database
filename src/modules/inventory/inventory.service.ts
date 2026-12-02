@@ -26,10 +26,15 @@ export class InventoryService {
     );
   }
 
-  async availableKg(batchRegionId: number, batchId: number) {
-    const { rows, failed } = await this.stockOfBatch(batchRegionId, batchId);
+  async availableKg(refs: { batchRegionId: number; batchId: number }[]) {
+    const tuples = refs.map((r) => `(${Number(r.batchRegionId)}, ${Number(r.batchId)})`).join(', ');
+    const { rows, failed } = await this.router.readAll<{ batch_region_id: number; batch_id: number; kg: number }>(
+      `select batch_region_id, batch_id, sum(qty_kg)::float kg from inventory where (batch_region_id, batch_id) in (${tuples}) group by 1, 2`,
+    );
     if (failed.length) throw new BadRequestException(`Chưa kiểm được tồn kho: mất kết nối miền ${failed.join(", ")}`);
-    return rows.reduce((s, r) => s + Number(r.qty_kg), 0);
+    const out = new Map<string, number>();
+    for (const r of rows) out.set(`${r.batch_region_id}:${r.batch_id}`, (out.get(`${r.batch_region_id}:${r.batch_id}`) ?? 0) + Number(r.kg));
+    return out;
   }
 
   async receive(input: { warehouseRegionId: number; warehouseId: number; batchRegionId: number; batchId: number; qtyKg: number }) {

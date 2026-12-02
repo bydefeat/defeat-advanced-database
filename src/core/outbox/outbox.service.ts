@@ -31,6 +31,11 @@ export class OutboxService {
   }
 
   async drainShard(regionId: number) {
+    const [{ pending }] = await this.router.em(regionId).execute<{ pending: boolean }[]>(
+      'select exists(select 1 from outbox where processed_at is null and attempts < ?) pending',
+      [MAX_ATTEMPTS],
+    );
+    if (!pending) return;
     await this.router.em(regionId).transactional(async (em) => {
       const rows = await em.execute<OutboxRow[]>(
         `select * from outbox where processed_at is null and attempts < ? order by id limit 100 for update skip locked`,
@@ -88,7 +93,7 @@ export class OutboxService {
            from batch b join fruit f on f.id = b.fruit_id
            join farm fa on fa.region_id = b.region_id and fa.id = b.farm_id
            join province pr on pr.id = fa.province_id
-           where b.batch_code = any(?)`,
+           where b.batch_code in (?)`,
           [missing],
         );
       }

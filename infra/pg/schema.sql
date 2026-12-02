@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 CREATE TABLE shard_info (region_id SMALLINT PRIMARY KEY, name TEXT NOT NULL);
 
 CREATE TABLE region (
@@ -166,13 +168,17 @@ CREATE INDEX ON farm (region_id, province_id);
 CREATE INDEX ON warehouse (region_id, province_id);
 CREATE INDEX ON batch (region_id, farm_id);
 CREATE INDEX ON batch (fruit_id, harvest_date DESC);
+CREATE INDEX ON batch (harvest_date DESC, id DESC);
+CREATE INDEX ON batch USING gin (batch_code gin_trgm_ops);
 CREATE INDEX ON quality_inspection (region_id, batch_id, inspected_at DESC);
 CREATE INDEX ON inventory (batch_region_id, batch_id);
 CREATE INDEX ON customer (region_id, province_id);
 CREATE INDEX ON orders (region_id, customer_id, order_date DESC);
 CREATE INDEX ON orders (status, order_date DESC);
+CREATE INDEX ON orders (order_date DESC);
 CREATE INDEX ON order_item (batch_region_id, batch_id);
 CREATE INDEX ON shipment (order_region_id, order_id);
-CREATE INDEX ON shipment (region_id, status, depart_at DESC);
+CREATE INDEX ON shipment (status, depart_at DESC NULLS LAST);
+CREATE INDEX ON shipment (depart_at DESC NULLS LAST);
 CREATE INDEX ON shipment_item (batch_region_id, batch_id);
 CREATE INDEX outbox_pending ON outbox (id) WHERE processed_at IS NULL;

@@ -15,12 +15,14 @@ export class OpsService {
     return Promise.all(
       REGIONS.map(async (r) => {
         const em = this.router.em(r.id);
-        const primary = await em.execute<{ rows: Record<string, number> }[]>(
-          `select json_build_object(${COUNTED.map((t) => `'${t}', (select count(*) from ${t})`).join(', ')}) rows`,
-        ).then((x) => x[0], () => null);
-        const replica = await em
-          .execute<{ lag: number | null }[]>(`select case when pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() then 0 else extract(epoch from now() - pg_last_xact_replay_timestamp()) end::float lag`, [], { connectionType: 'read' })
-          .then((x) => x[0], () => null);
+        const [primary, replica] = await Promise.all([
+          em.execute<{ rows: Record<string, number> }[]>(
+            `select json_build_object(${COUNTED.map((t) => `'${t}', (select count(*) from ${t})`).join(', ')}) rows`,
+          ).then((x) => x[0], () => null),
+          em
+            .execute<{ lag: number | null }[]>(`select case when pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() then 0 else extract(epoch from now() - pg_last_xact_replay_timestamp()) end::float lag`, [], { connectionType: 'read' })
+            .then((x) => x[0], () => null),
+        ]);
         return { region_id: r.id, shard: r.shard, primary: !!primary, replica: !!replica, lag_s: replica?.lag ?? null, rows: primary?.rows ?? {} };
       }),
     );

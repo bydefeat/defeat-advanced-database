@@ -23,10 +23,13 @@ for (const [name, { key, unique }] of Object.entries(collections)) {
 }
 
 d.sensor_readings.createIndex({ region_id: 1, 'source.shipment_id': 1, window_start: 1 });
-d.sensor_readings.createIndex({ 'alerts.type': 1, window_start: -1 }, { partialFilterExpression: { 'alerts.0': { $exists: true } } });
+d.sensor_readings.createIndex({ window_start: -1 }, { partialFilterExpression: { 'alerts.0': { $exists: true } } });
+d.sensor_readings.createIndex({ 'source.type': 1, region_id: 1, 'source.warehouse_id': 1, window_start: -1 });
 d.gps_tracks.createIndex({ 'points.loc': '2dsphere' });
 d.traceability.createIndex({ 'timeline.shipment_id': 1 });
 d.reviews.createIndex({ batch_code: 1, created_at: -1 });
+d.reviews.createIndex({ created_at: -1 });
+d.reviews.createIndex({ region_id: 1, created_at: -1 });
 d.traceability.createIndex({ batch_code: 1 });
 
 print('mongo: shards=' + db.adminCommand({ listShards: 1 }).shards.map((s) => `${s._id}[${s.tags}]`).join(', '));
