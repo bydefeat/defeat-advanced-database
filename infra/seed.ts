@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, mkdtempSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, mkdtempSync, mkdirSync, existsSync, cpSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parse } from 'csv-parse/sync';
 import { REGIONS, config } from '../src/config.ts';
-import { readManifest } from './images.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SOURCE = resolve(ROOT, process.argv[2] ?? '../N1_Data_Engineering/data/06_export');
@@ -234,26 +233,8 @@ for (const it of shipmentItems) {
   const s = shipmentById.get(it.shipment_id)!;
   if (s.depart_at) shippedOf.set(it.batch_id, [...(shippedOf.get(it.batch_id) ?? []), s]);
 }
-const gallery = readManifest();
-const fruitEn = new Map(fruits.map((f) => [f.id, f.name_en]));
-const failed = new Set(inspections.filter((q) => q.result === 'fail').map((q) => q.batch_id));
-const imagesFor = (batch: (typeof batches)[number]) => {
-  const pool = gallery.filter((g) => g.fruit_en === fruitEn.get(batch.fruit_id));
-  const fresh = pool.filter((g) => g.label === 'fresh');
-  const rotten = pool.filter((g) => g.label === 'rotten');
-  const picks = [
-    ...(failed.has(batch.id) && rotten.length ? [rotten[batch.id % rotten.length]] : []),
-    ...fresh.length ? Array.from({ length: 1 + (batch.id % 3) }, (_, i) => fresh[(batch.id + i) % fresh.length]) : [],
-  ];
-  return [...new Map(picks.map((g) => [g.file, g])).values()].slice(0, 3).map((g, i) => ({
-    file: g.file,
-    taken_at: `${batch.harvest_date}T${String(9 + i).padStart(2, '0')}:00:00Z`,
-    label: g.label,
-    source: g.source,
-    license: g.license,
-    author: g.author,
-  }));
-};
+const imagesOf = (d: any, harvestDate: string) =>
+  (d.images ?? []).map((im: Record<string, unknown>, i: number) => ({ ...im, taken_at: `${harvestDate}T${String(9 + i).padStart(2, '0')}:00:00Z` }));
 
 const trace = jsonl('traceability').map((d) => {
   const code = oldCode.get(d.batch_code);
@@ -265,7 +246,7 @@ const trace = jsonl('traceability').map((d) => {
     ...(storedOf.get(batch.id) ?? []).map((w) => ({ t: `${batch.harvest_date}T08:00:00Z`, event: 'stored', warehouse_id: w.warehouse_id, region_id: w.region_id })),
     ...(shippedOf.get(batch.id) ?? []).map((s) => ({ t: new Date(s.depart_at!).toISOString(), event: 'shipped', shipment_id: s.id, region_id: s.region_id })),
   ].sort((a, b) => a.t.localeCompare(b.t));
-  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, harvest: { ...d.harvest, date: batch.harvest_date }, farm: { ...d.farm, province: province(farm.province_id).name, certification: farm.certification }, timeline, images: imagesFor(batch) };
+  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, harvest: { ...d.harvest, date: batch.harvest_date }, farm: { ...d.farm, province: province(farm.province_id).name, certification: farm.certification }, timeline, images: imagesOf(d, batch.harvest_date) };
 });
 const reviews = jsonl('reviews').map((d) => {
   const customer = customerById.get(d.customer_id);
@@ -299,7 +280,9 @@ for (const doc of trace.flatMap((t) => t.documents ?? [])) {
   placeholders++;
 }
 console.log(`storage: ${placeholders} placeholder documents written to ${storageRoot}`);
-console.log(`images: ${trace.reduce((n, t) => n + t.images.length, 0)} image links across ${trace.filter((t) => t.images.length).length} batches (${gallery.length} files in manifest)`);
+const imageSource = join(SOURCE, 'images');
+if (existsSync(imageSource)) cpSync(imageSource, join(storageRoot, 'img'), { recursive: true, filter: (src) => !src.endsWith('.csv') });
+console.log(`images: ${trace.reduce((n, t) => n + t.images.length, 0)} image links across ${trace.filter((t) => t.images.length).length} batches, files from ${imageSource}`);
 
 const dir = mkdtempSync(join(tmpdir(), 'peakdata-seed-'));
 try {

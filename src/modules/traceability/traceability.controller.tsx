@@ -17,7 +17,8 @@ const EVENT: Record<string, { label: string; icon: Parameters<typeof Icon>[0]['n
   delivered: { label: 'Đã giao', icon: 'PackageCheck' },
 };
 
-const IMAGE_LABEL: Record<string, string> = { fresh: 'Quả tươi', rotten: 'Quả hỏng', upload: 'Tải lên' };
+const IMAGE_LABEL: Record<string, string> = { ripe: 'Quả chín', ripening: 'Đang chín', young: 'Quả non', flower: 'Hoa', fresh: 'Quả tươi', rotten: 'Quả hỏng', upload: 'Tải lên' };
+const IMAGE_TONE: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> = { ripe: 'success', fresh: 'success', ripening: 'warning', young: 'neutral', flower: 'neutral', rotten: 'danger' };
 
 const DETAIL_LABEL: Record<string, string> = {
   by: 'Bởi', grade: 'Hạng', defect_pct: 'Tỉ lệ lỗi (%)', result: 'Kết quả', qty_kg: 'Khối lượng (kg)',
@@ -110,7 +111,7 @@ export class TraceabilityController {
                         <img src={this.storage.url(im.file)} alt={`${IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} · ${b.fruit} · lô ${b.batch_code}`} class="aspect-[4/3] w-full object-cover transition-transform duration-300 hover:scale-[1.03]" loading="lazy" />
                       </a>
                       <div class="flex items-center justify-between gap-2 text-xs text-muted">
-                        <Badge tone={im.label === 'rotten' ? 'danger' : im.label === 'fresh' ? 'success' : 'neutral'} label={IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} />
+                        <Badge tone={IMAGE_TONE[im.label ?? ''] ?? 'neutral'} label={IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} />
                         <span class="truncate">{im.source ? <a class="hover:text-foreground" href={im.source} target="_blank" rel="noopener">Nguồn</a> : fmtDateTime(im.taken_at)}</span>
                       </div>
                     </li>
