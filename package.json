@@ -43,6 +43,7 @@
     "build": "pnpm build:js && pnpm build:css",
     "dev": "pnpm build && concurrently -k -n js,css,app \"swc src -d dist --strip-leading-paths -w\" \"tailwindcss -i src/styles.css -o public/app.css --watch\" \"node --watch dist/main.js\"",
     "start": "node dist/main.js",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "images": "node infra/images.ts"
   }
 }

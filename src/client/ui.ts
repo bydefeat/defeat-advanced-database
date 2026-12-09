@@ -348,6 +348,15 @@ function validate(form: HTMLFormElement) {
       first ??= el.type === 'hidden' ? (el.parentElement?.querySelector<HTMLElement>('button, [role=combobox]') ?? null) : el;
     } else clearError(el);
   }
+  for (const dz of $$('[data-dropzone]', form)) {
+    if ((dropzones.get(dz)?.() ?? 0) > 0) continue;
+    const p = $<HTMLElement>('[data-error]', dz);
+    if (p) {
+      p.textContent = 'Chưa chọn ảnh nào';
+      p.classList.remove('hidden');
+    }
+    first ??= $<HTMLElement>('input[type=file]', dz);
+  }
   first?.focus();
   return !first;
 }
@@ -520,10 +529,105 @@ document.addEventListener('scroll', hideTip, true);
 
 window.alert = (msg?: unknown) => toast({ tone: 'error', title: String(msg ?? '') });
 
+const FILE_ICON = '<svg class="size-5 shrink-0 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/></svg>';
+const mb = (n: number) => `${(n / 1024 / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB`;
+const dropzones = new WeakMap<HTMLElement, () => number>();
+
+function initDropzone(root: HTMLElement) {
+  const input = $<HTMLInputElement>('input[type=file]', root)!;
+  const area = $<HTMLElement>('[data-drop-area]', root)!;
+  const title = $<HTMLElement>('[data-drop-title]', root);
+  const list = $<HTMLElement>('[data-files]', root)!;
+  const error = $<HTMLElement>('[data-error]', root)!;
+  const maxBytes = Number(root.dataset.maxBytes);
+  const maxFiles = Number(root.dataset.maxFiles);
+  const accept = (root.dataset.accept ?? '').split(',').map((t) => t.trim());
+  let entries: { file: File; reason: string | null }[] = [];
+
+  const sync = () => {
+    const dt = new DataTransfer();
+    entries.filter((e) => !e.reason).forEach((e) => dt.items.add(e.file));
+    input.files = dt.files;
+  };
+  const render = () => {
+    list.innerHTML = entries
+      .map((e, i) => {
+        const cut = e.file.name.length > 34 ? [e.file.name.slice(0, -12), e.file.name.slice(-12)] : [e.file.name, ''];
+        return `<li class="flex items-center gap-3 py-3" data-row>
+          ${FILE_ICON}
+          <div class="min-w-0 flex-1">
+            <p class="flex min-w-0 text-sm font-medium"><span class="truncate">${esc(cut[0])}</span><span class="shrink-0">${esc(cut[1])}</span></p>
+            <div class="mt-1 flex min-h-5 items-center text-xs ${e.reason ? 'text-red-600' : 'text-muted'}" data-status>${esc(e.reason ?? `Sẵn sàng tải lên · ${mb(e.file.size)}`)}</div>
+          </div>
+          <div class="flex w-8 shrink-0 justify-end"><button type="button" data-remove="${i}" aria-label="Bỏ tệp ${esc(e.file.name)}" class="grid size-8 cursor-pointer place-items-center rounded-lg text-muted hover:bg-item-hover hover:text-foreground">${ICON.x}</button></div>
+        </li>`;
+      })
+      .join('');
+    error.classList.add('hidden');
+  };
+  const add = (files: FileList | File[]) => {
+    for (const file of Array.from(files)) {
+      if (entries.some((e) => e.file.name === file.name && e.file.size === file.size)) continue;
+      const okCount = entries.filter((e) => !e.reason).length;
+      const reason = !accept.includes(file.type)
+        ? 'Chỉ nhận ảnh JPG, PNG hoặc WebP'
+        : file.size > maxBytes
+          ? `Quá ${mb(maxBytes)} (tệp nặng ${mb(file.size)})`
+          : okCount >= maxFiles
+            ? `Mỗi lần tải tối đa ${maxFiles} ảnh`
+            : null;
+      entries.push({ file, reason });
+    }
+    sync();
+    render();
+  };
+  dropzones.set(root, () => entries.filter((e) => !e.reason).length);
+
+  input.addEventListener('change', () => {
+    const picked = Array.from(input.files ?? []);
+    const known = new Set(entries.filter((e) => !e.reason).map((e) => e.file));
+    if (picked.every((f) => known.has(f))) return;
+    add(picked.filter((f) => !known.has(f)));
+  });
+  list.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-remove]');
+    if (!btn) return;
+    entries = entries.filter((_, i) => i !== Number(btn.dataset.remove));
+    sync();
+    render();
+  });
+  const over = (on: boolean) => {
+    area.toggleAttribute('data-over', on);
+    if (title) title.textContent = on ? 'Thả ảnh để tải lên' : 'Kéo thả ảnh vào đây';
+  };
+  area.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    over(true);
+  });
+  area.addEventListener('dragleave', (e) => {
+    if (!area.contains(e.relatedTarget as Node)) over(false);
+  });
+  area.addEventListener('drop', (e) => {
+    e.preventDefault();
+    over(false);
+    if (e.dataTransfer?.files.length) add(e.dataTransfer.files);
+  });
+  root.closest('form')?.addEventListener('htmx:xhr:progress', (e) => {
+    const { loaded, total } = (e as CustomEvent<{ loaded: number; total: number }>).detail;
+    const pct = total ? Math.round((100 * loaded) / total) : 0;
+    $$('[data-row]', list).forEach((row, i) => {
+      if (entries[i]?.reason) return;
+      const status = $<HTMLElement>('[data-status]', row)!;
+      status.innerHTML = `<div role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Đang tải ảnh" class="h-1 w-full rounded-full bg-foreground/5"><div class="h-1 rounded-full bg-primary" style="width:${pct}%"></div></div>`;
+    });
+  });
+}
+
 function init(root: ParentNode) {
   $$('[data-select]:not([data-ready])', root).forEach((el) => (el.setAttribute('data-ready', ''), initSelect(el)));
   $$('[data-combobox]:not([data-ready])', root).forEach((el) => (el.setAttribute('data-ready', ''), initCombobox(el)));
   $$('[data-datepicker]:not([data-ready])', root).forEach((el) => (el.setAttribute('data-ready', ''), initDatePicker(el)));
+  $$('[data-dropzone]:not([data-ready])', root).forEach((el) => (el.setAttribute('data-ready', ''), initDropzone(el)));
   $$<HTMLFormElement>('form:not([novalidate])', root).forEach((f) => f.setAttribute('novalidate', ''));
 }
 

@@ -314,3 +314,17 @@ export const Chart = (p: { id: string; options: Record<string, unknown>; height?
     </>
   );
 };
+
+export const Dropzone = (p: { id: string; name: string; accept: string; hint: string; maxBytes: number; maxFiles: number }) => (
+  <div class="flex flex-col gap-3" data-dropzone data-max-bytes={String(p.maxBytes)} data-max-files={String(p.maxFiles)} data-accept={p.accept}>
+    <label for={p.id} class="flex cursor-pointer flex-col items-center rounded-xl border border-dashed border-border-strong bg-background/60 px-6 py-8 text-center transition-colors hover:bg-background data-[over]:border-foreground/40 data-[over]:bg-background" data-drop-area>
+      <input id={p.id} name={p.name} type="file" accept={p.accept} multiple class="sr-only" />
+      <span class="grid size-10 place-items-center rounded-full bg-surface text-foreground/70"><Icon name="ImagePlus" class="size-5" /></span>
+      <p class="mt-3 text-sm font-medium text-foreground [@media(hover:none)]:hidden" data-drop-title>Kéo thả ảnh vào đây</p>
+      <p class="mt-1 text-sm text-pretty text-muted">{p.hint}</p>
+      <span class="mt-4 inline-flex h-9 items-center gap-2 rounded-lg border border-border-strong bg-surface px-3 text-sm font-medium"><Icon name="Upload" />Chọn ảnh</span>
+    </label>
+    <ul class="divide-y divide-border" data-files></ul>
+    <p class="hidden text-xs text-red-600" data-error></p>
+  </div>
+);

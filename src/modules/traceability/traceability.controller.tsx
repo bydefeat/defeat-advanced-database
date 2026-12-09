@@ -1,10 +1,13 @@
-import { Controller, Get, Param, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { str } from '@/core/http/validate.js';
 import { PageHeader, page } from '@/core/views/layout.js';
-import { Badge, Banner, Card, Drawer, Empty, Field, Icon, NumberInput, RegionTag, Select, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, statusLabel } from '@/core/views/ui.js';
+import { Badge, Banner, Card, Drawer, Dropzone, Empty, Field, Icon, NumberInput, RegionTag, Select, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, regionName, statusLabel } from '@/core/views/ui.js';
 import { StorageService } from '@/core/storage/storage.service.js';
-import { TraceabilityService } from './traceability.service.js';
+import { IMAGE_MAX_BYTES, IMAGE_MAX_FILES, TraceabilityService, type UploadedImage } from './traceability.service.js';
+
+const uploadImages = () => FilesInterceptor('images', IMAGE_MAX_FILES, { limits: { fileSize: IMAGE_MAX_BYTES, files: IMAGE_MAX_FILES } });
 
 const EVENT: Record<string, { label: string; icon: Parameters<typeof Icon>[0]['name'] }> = {
   harvested: { label: 'Thu hoạch', icon: 'Sprout' },
@@ -14,15 +17,17 @@ const EVENT: Record<string, { label: string; icon: Parameters<typeof Icon>[0]['n
   delivered: { label: 'Đã giao', icon: 'PackageCheck' },
 };
 
+const IMAGE_LABEL: Record<string, string> = { fresh: 'Quả tươi', rotten: 'Quả hỏng', upload: 'Tải lên' };
+
 const DETAIL_LABEL: Record<string, string> = {
   by: 'Bởi', grade: 'Hạng', defect_pct: 'Tỉ lệ lỗi (%)', result: 'Kết quả', qty_kg: 'Khối lượng (kg)',
-  warehouse_id: 'Kho', warehouse_region_id: 'Miền kho', shipment_id: 'Chuyến', shipment_region_id: 'Miền chuyến',
+  warehouse_id: 'Kho', region_id: 'Miền', warehouse_region_id: 'Miền kho', shipment_id: 'Chuyến', shipment_region_id: 'Miền chuyến',
 };
 
 const eventDetail = (e: Record<string, unknown>) =>
   Object.entries(e)
     .filter(([k]) => !['t', 'event', 'outbox_id', 'warehouse_region_id', 'shipment_region_id'].includes(k))
-    .map(([k, v]) => `${DETAIL_LABEL[k] ?? k}: ${k === 'result' || k === 'grade' ? statusLabel(String(v)) : k === 'qty_kg' ? fmtNum(v, 1) : v}`)
+    .map(([k, v]) => `${DETAIL_LABEL[k] ?? k}: ${k === 'result' || k === 'grade' ? statusLabel(String(v)) : k === 'qty_kg' ? fmtNum(v, 1) : k === 'region_id' ? regionName(Number(v)) : v}`)
     .join(' · ');
 
 @Controller()
@@ -39,11 +44,26 @@ export class TraceabilityController {
     res.redirect(303, code?.trim() ? `/trace/${encodeURIComponent(code.trim())}` : '/batches');
   }
 
+  @Post('api/trace/:code/images')
+  @UseInterceptors(uploadImages())
+  addImagesApi(@Param('code') code: string, @UploadedFiles() files: UploadedImage[] = []) {
+    return this.trace.addImages(str({ code }, 'code', { max: 40 }), files);
+  }
+
+  @Post('trace/:code/images')
+  @UseInterceptors(uploadImages())
+  async addImages(@Param('code') code: string, @UploadedFiles() files: UploadedImage[] = [], @Res() res: Response) {
+    const clean = str({ code }, 'code', { max: 40 });
+    await this.trace.addImages(clean, files);
+    res.redirect(303, `/trace/${encodeURIComponent(clean)}`);
+  }
+
   @Get('trace/:code')
   async page(@Param('code') code: string) {
     const t = await this.trace.byCode(str({ code }, 'code', { max: 40 }));
     const b = t.batch;
     const latest = t.inspections[0];
+    const images = (t.doc?.images ?? []) as { file: string; taken_at?: string; label?: string; source?: string; license?: string; author?: string }[];
     return page(b.batch_code, '/batches', (
       <>
         <PageHeader
@@ -77,6 +97,25 @@ export class TraceabilityController {
                     );
                   })}
                 </ol>
+              )}
+            </Card>
+            <Card title={`Hình ảnh lô${images.length ? ` · ${images.length}` : ''}`} action={t.synced && <button type="button" class={btn.outline} onclick={openDrawer('upload')}><Icon name="ImagePlus" />Tải ảnh lên</button>}>
+              {images.length === 0 ? (
+                <Empty>Lô chưa có ảnh nào.</Empty>
+              ) : (
+                <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-4">
+                  {images.map((im) => (
+                    <li class="flex flex-col gap-1.5">
+                      <a href={this.storage.url(im.file)} target="_blank" class="block overflow-hidden rounded-lg bg-background" data-tip={im.author ? `${im.author} · ${im.license}` : undefined} data-tip-always={im.author ? '' : undefined}>
+                        <img src={this.storage.url(im.file)} alt={`${IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} · ${b.fruit} · lô ${b.batch_code}`} class="aspect-[4/3] w-full object-cover transition-transform duration-300 hover:scale-[1.03]" loading="lazy" />
+                      </a>
+                      <div class="flex items-center justify-between gap-2 text-xs text-muted">
+                        <Badge tone={im.label === 'rotten' ? 'danger' : im.label === 'fresh' ? 'success' : 'neutral'} label={IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} />
+                        <span class="truncate">{im.source ? <a class="hover:text-foreground" href={im.source} target="_blank" rel="noopener">Nguồn</a> : fmtDateTime(im.taken_at)}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               )}
             </Card>
             <Card title="Các chuyến đã chở lô" flush>
@@ -129,27 +168,28 @@ export class TraceabilityController {
                 </ul>
               )}
             </Card>
-            {((t.doc?.documents.length ?? 0) > 0 || (t.doc?.images.length ?? 0) > 0) && (
-              <Card title="Chứng nhận và hình ảnh">
+            {((t.doc?.documents.length ?? 0) > 0 || t.doc?.inspection_notes) && (
+              <Card title="Chứng nhận">
                 <ul class="flex flex-col gap-2 text-sm">
                   {(t.doc?.documents ?? []).map((d) => (
                     <li class="flex items-center gap-2">
                       <Icon name="FileText" class="size-4 text-muted" />
-                      <a class="font-medium hover:text-primary" href={this.storage.url(d.file)}>{d.type}</a>
+                      <a class="font-medium hover:text-primary" href={this.storage.url(d.file)} target="_blank">{d.type}</a>
                       {d.valid_until && <span class="ml-auto text-xs text-muted">hạn {fmtDate(d.valid_until)}</span>}
                     </li>
                   ))}
                 </ul>
-                {(t.doc?.images.length ?? 0) > 0 && (
-                  <div class="mt-3 grid grid-cols-3 gap-2">
-                    {t.doc!.images.map((im) => <img src={this.storage.url(im.file)} alt={im.label ?? `Ảnh lô ${b.batch_code}`} class="aspect-square rounded-lg object-cover" loading="lazy" />)}
-                  </div>
-                )}
                 {t.doc?.inspection_notes && <p class="mt-3 text-sm text-muted">{t.doc.inspection_notes}</p>}
               </Card>
             )}
           </div>
         </div>
+        <Drawer id="upload" title="Tải ảnh lô lên">
+          <form method="post" action={`/trace/${b.batch_code}/images`} enctype="multipart/form-data" class="flex flex-col gap-4" data-success="Đã tải ảnh lên">
+            <Dropzone id="upload-images" name="images" accept="image/jpeg,image/png,image/webp" hint={`JPG, PNG hoặc WebP. Tối đa ${IMAGE_MAX_FILES} ảnh, mỗi ảnh ${IMAGE_MAX_BYTES / 1024 / 1024} MB`} maxBytes={IMAGE_MAX_BYTES} maxFiles={IMAGE_MAX_FILES} />
+            <button class={formButton}>Tải lên</button>
+          </form>
+        </Drawer>
         <Drawer id="inspect" title="Ghi kiểm định">
           <form method="post" action={`/batches/${b.region_id}/${b.id}/inspections`} class="flex flex-col gap-4" data-success="Đã lưu kiểm định">
             <input type="hidden" name="back" value={`/trace/${b.batch_code}`} />
