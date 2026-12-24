@@ -2,5 +2,5 @@ node_modules
 dist
 .cluster
 public/app.css
-storage
+/storage
 .env

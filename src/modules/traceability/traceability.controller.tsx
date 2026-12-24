@@ -3,7 +3,8 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { str } from '@/core/http/validate.js';
 import { PageHeader, page } from '@/core/views/layout.js';
-import { Badge, Banner, Card, Drawer, Dropzone, Empty, Field, Icon, NumberInput, RegionTag, Select, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, regionName, statusLabel } from '@/core/views/ui.js';
+import { Badge, Banner, Card, Drawer, Dropzone, Empty, Field, Icon, NumberInput, RegionTag, Select, Stars, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, regionName, statusLabel } from '@/core/views/ui.js';
+import { ReviewService } from '@/modules/review/review.service.js';
 import { StorageService } from '@/core/storage/storage.service.js';
 import { IMAGE_MAX_BYTES, IMAGE_MAX_FILES, TraceabilityService, type UploadedImage } from './traceability.service.js';
 
@@ -33,7 +34,7 @@ const eventDetail = (e: Record<string, unknown>) =>
 
 @Controller()
 export class TraceabilityController {
-  constructor(private readonly trace: TraceabilityService, private readonly storage: StorageService) {}
+  constructor(private readonly trace: TraceabilityService, private readonly storage: StorageService, private readonly reviews: ReviewService) {}
 
   @Get('api/trace/:code')
   api(@Param('code') code: string) {
@@ -63,6 +64,7 @@ export class TraceabilityController {
   async page(@Param('code') code: string) {
     const t = await this.trace.byCode(str({ code }, 'code', { max: 40 }));
     const b = t.batch;
+    const reviews = await this.reviews.list({ batchCode: b.batch_code });
     const latest = t.inspections[0];
     const images = (t.doc?.images ?? []) as { file: string; taken_at?: string; label?: string; source?: string; license?: string; author?: string }[];
     return page(b.batch_code, '/batches', (
@@ -164,6 +166,20 @@ export class TraceabilityController {
                       <Badge value={q.grade} />
                       <Badge value={q.result} />
                       <span class="ml-auto text-xs text-muted">{fmtDate(q.inspected_at)} · lỗi {fmtNum(q.defect_pct, 1)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+            <Card title={`Đánh giá của khách${reviews.length ? ` · ${reviews.length}` : ''}`}>
+              {reviews.length === 0 ? (
+                <p class="text-sm text-muted">Lô chưa có đánh giá nào.</p>
+              ) : (
+                <ul class="flex max-h-80 flex-col gap-3 overflow-y-auto text-sm">
+                  {reviews.map((r) => (
+                    <li class="flex flex-col gap-1">
+                      <span class="flex items-center justify-between gap-2 text-xs text-muted"><Stars value={Number(r.rating)} />{fmtDate(r.created_at)}</span>
+                      <p class="text-pretty" lang={r.lang}>{r.text}</p>
                     </li>
                   ))}
                 </ul>

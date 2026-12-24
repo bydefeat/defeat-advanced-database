@@ -2,9 +2,11 @@ import { Body, Controller, Get, MessageEvent, Post, Query, Sse } from '@nestjs/c
 import { Observable, map } from 'rxjs';
 import { date, int, num, oneOf } from '@/core/http/validate.js';
 import { fragment, page } from '@/core/views/layout.js';
-import { Card, Chart, Empty, Icon, RegionTag, fmtDateTime, fmtNum, regionName } from '@/core/views/ui.js';
+import { Card, Chart, Empty, Icon, More, RegionTag, fmtDateTime, fmtNum, regionName } from '@/core/views/ui.js';
 import { HUMIDITY_MIN_PCT, SensorService, TEMP_LIMIT_C, type LiveAlert } from './sensor.service.js';
 
+const FIRST = 6;
+const GRID = 'grid grid-cols-2 gap-3 md:grid-cols-3';
 const ALERT_LABEL: Record<string, string> = { temp_high: 'Nhiệt độ cao', humidity_low: 'Độ ẩm thấp' };
 
 const AlertItem = (p: { a: LiveAlert }) => (
@@ -100,6 +102,27 @@ export class SensorController {
     const first = sorted[0];
     const series = first ? await this.sensors.series(first._id.region_id, first._id.warehouse_id, new Date(Date.now() - 60 * 86400_000), new Date()) : [];
     const overCount = sorted.filter(over).length;
+    const tile = (t: (typeof tiles)[number]) => {
+      const bad = over(t);
+      return (
+        <button
+          type="button"
+          class={`flex cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-4 text-left transition-colors hover:bg-surface-hover ${bad ? 'border-rose-300' : 'border-border'}`}
+          hx-get={`/sensors/chart?region_id=${t._id.region_id}&warehouse_id=${t._id.warehouse_id}`}
+          hx-target="#sensor-chart"
+        >
+          <span class="flex items-center justify-between gap-2">
+            <span class="text-sm font-medium">Kho {t._id.warehouse_id}</span>
+            <RegionTag id={t._id.region_id} />
+          </span>
+          <span class={`text-2xl font-semibold tabular-nums ${bad ? 'text-rose-700' : ''}`}>{t.last ? `${fmtNum(t.last.temp_c, 1)}°C` : '—'}</span>
+          <span class="flex items-center justify-between gap-2 text-xs text-muted">
+            <span class="tabular-nums">Ẩm {t.last ? `${fmtNum(t.last.humidity_pct)}%` : '—'}</span>
+            <span class={t.alerts24 || bad ? 'font-medium text-rose-700' : ''}>{t.alerts24 ? `${t.alerts24} cảnh báo/24h` : bad ? 'Vượt ngưỡng' : 'Ổn định'}</span>
+          </span>
+        </button>
+      );
+    };
     return page('Cảm biến kho', '/sensors', (
       <>
         <p class="text-sm text-muted">
@@ -110,28 +133,9 @@ export class SensorController {
             {sorted.length === 0 ? (
               <Card><Empty>Chưa có kho nào gửi số đo.</Empty></Card>
             ) : (
-              <div class="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-5">
-                {sorted.map((t) => {
-                  const bad = over(t);
-                  return (
-                    <button
-                      type="button"
-                      class={`flex cursor-pointer flex-col gap-2 rounded-xl border bg-surface p-4 text-left transition-colors hover:bg-surface-hover ${bad ? 'border-rose-300' : 'border-border'}`}
-                      hx-get={`/sensors/chart?region_id=${t._id.region_id}&warehouse_id=${t._id.warehouse_id}`}
-                      hx-target="#sensor-chart"
-                    >
-                      <span class="flex items-center justify-between gap-2">
-                        <span class="text-sm font-medium">Kho {t._id.warehouse_id}</span>
-                        <RegionTag id={t._id.region_id} />
-                      </span>
-                      <span class={`text-2xl font-semibold tabular-nums ${bad ? 'text-rose-700' : ''}`}>{t.last ? `${fmtNum(t.last.temp_c, 1)}°C` : '—'}</span>
-                      <span class="flex items-center justify-between gap-2 text-xs text-muted">
-                        <span class="tabular-nums">Ẩm {t.last ? `${fmtNum(t.last.humidity_pct)}%` : '—'}</span>
-                        <span class={t.alerts24 ? 'font-medium text-rose-700' : ''}>{t.alerts24 ? `${t.alerts24} cảnh báo/24h` : 'Ổn định'}</span>
-                      </span>
-                    </button>
-                  );
-                })}
+              <div>
+                <div class={GRID}>{sorted.slice(0, FIRST).map(tile)}</div>
+                {sorted.length > FIRST && <More label={`Xem tất cả ${sorted.length} kho`}><div class={GRID}>{sorted.slice(FIRST).map(tile)}</div></More>}
               </div>
             )}
             <div id="sensor-chart">{first && <SeriesChart series={series} title={`Kho ${first._id.warehouse_id} · ${regionName(first._id.region_id)}`} />}</div>

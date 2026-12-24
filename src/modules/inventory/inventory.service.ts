@@ -42,6 +42,10 @@ export class InventoryService {
     const [batch] = await this.router.read<{ batch_code: string }>(input.batchRegionId, 'select batch_code from batch where region_id = ? and id = ?', [input.batchRegionId, input.batchId]);
     if (!batch) throw new BadRequestException(`Không tìm thấy lô ${input.batchRegionId}:${input.batchId}`);
     return this.router.em(input.warehouseRegionId).transactional(async (em) => {
+      // row lock: two receipts at once must not both pass the capacity check
+      const [w] = await em.execute<{ capacity_kg: number | null }[]>('select capacity_kg from warehouse where region_id = ? and id = ? for update', [input.warehouseRegionId, input.warehouseId]);
+      const [{ kg }] = await em.execute<{ kg: number }[]>('select coalesce(sum(qty_kg), 0)::float kg from inventory where region_id = ? and warehouse_id = ?', [input.warehouseRegionId, input.warehouseId]);
+      if (w.capacity_kg != null && kg + input.qtyKg > Number(w.capacity_kg)) throw new BadRequestException(`Kho chỉ còn chỗ cho ${Math.max(0, Math.floor(Number(w.capacity_kg) - kg)).toLocaleString('vi-VN')} kg`);
       await em.execute(
         `insert into inventory (region_id, warehouse_id, batch_region_id, batch_id, qty_kg) values (?, ?, ?, ?, ?)
          on conflict (region_id, warehouse_id, batch_region_id, batch_id)

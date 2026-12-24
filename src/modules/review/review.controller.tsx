@@ -1,7 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { int, str } from '@/core/http/validate.js';
 import { fragment, page } from '@/core/views/layout.js';
-import { Card, Empty, Icon, ProgressBar, RegionTag, Segmented, fmtDate, fmtNum } from '@/core/views/ui.js';
+import { Card, Empty, Icon, ProgressBar, RegionTag, Segmented, Stars, fmtDate, fmtNum } from '@/core/views/ui.js';
 import { ReviewService } from './review.service.js';
 
 const filterOf = (q: Record<string, unknown>) => ({
@@ -13,15 +13,6 @@ const filterOf = (q: Record<string, unknown>) => ({
 });
 
 type ReviewDoc = Awaited<ReturnType<ReviewService['list']>>[number];
-
-const Stars = (p: { value: number }) => {
-  const v = Math.round(Number(p.value));
-  return (
-    <span class="inline-flex text-amber-500" aria-label={`${v} trên 5 sao`}>
-      {[1, 2, 3, 4, 5].map((i) => <Icon name="Star" class={`size-3.5 ${i <= v ? 'fill-current' : 'text-border-strong'}`} />)}
-    </span>
-  );
-};
 
 const ReviewList = (p: { rows: ReviewDoc[]; low: boolean }) =>
   p.rows.length === 0 ? (
@@ -79,7 +70,7 @@ export class ReviewController {
             </form>
           </div>
           <Card flush>
-            <div id="review-rows"><ReviewList rows={rows} low={f.low} /></div>
+            <div id="review-rows" class="lg:max-h-[calc(100dvh-11rem)] lg:overflow-y-auto"><ReviewList rows={rows} low={f.low} /></div>
           </Card>
         </div>
         <div class="flex flex-col gap-4">

@@ -3,12 +3,13 @@ import { raw } from 'hono/html';
 import * as icons from 'lucide-static';
 import { REGIONS } from '@/config.js';
 
+const TZ = 'Asia/Ho_Chi_Minh';
 const nf = new Intl.NumberFormat('vi-VN');
 export const fmtNum = (n: unknown, digits = 0) => (n == null || n === '' ? '—' : nf.format(Number(Number(n).toFixed(digits))));
 export const fmtVnd = (n: unknown) => (n == null ? '—' : `${fmtNum(n)} đ`);
 export const fmtMoneyShort = (n: number) => (n >= 1e9 ? `${fmtNum(n / 1e9, 2)} tỷ` : n >= 1e6 ? `${fmtNum(n / 1e6, 1)} tr` : fmtNum(n));
-export const fmtDate = (d: unknown) => (d ? new Date(d as string).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
-export const fmtDateTime = (d: unknown) => (d ? new Date(d as string).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+export const fmtDate = (d: unknown) => (d ? new Date(d as string).toLocaleDateString('vi-VN', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
+export const fmtDateTime = (d: unknown) => (d ? new Date(d as string).toLocaleString('vi-VN', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 export const regionName = (id: number) => REGIONS.find((r) => r.id === Number(id))?.name ?? `Vùng ${id}`;
 export const ageDays = (d: unknown) => Math.floor((Date.now() - new Date(d as string).getTime()) / 86400_000);
 
@@ -220,9 +221,9 @@ export type Col<T> = { head: string; cell: (r: T) => Child; align?: 'right'; cla
 export function Table<T>(p: { rows: T[]; cols: Col<T>[]; empty?: string }) {
   if (p.rows.length === 0) return <Empty>{p.empty ?? 'Chưa có dữ liệu'}</Empty>;
   return (
-    <div class="overflow-x-auto">
+    <div class="overflow-x-auto lg:max-h-[calc(100dvh-14.5rem)] lg:overflow-y-auto">
       <table class="w-full text-sm">
-        <thead>
+        <thead class="sticky top-0 z-10 bg-surface">
           <tr class="border-b border-border">
             {p.cols.map((c) => <th class={`h-10 px-4 text-xs font-medium whitespace-nowrap text-muted first:pl-4 sm:first:pl-5 last:pr-4 sm:last:pr-5 ${c.align === 'right' ? 'text-right' : 'text-left'} ${c.class ?? ''}`}>{c.head}</th>)}
           </tr>
@@ -242,6 +243,26 @@ export function Table<T>(p: { rows: T[]; cols: Col<T>[]; empty?: string }) {
     </div>
   );
 }
+
+export const More = (p: { label: string; children: Child }) => (
+  <details class="group">
+    <summary class="flex min-h-11 cursor-pointer list-none items-center justify-center gap-1.5 text-sm font-medium text-primary [&::-webkit-details-marker]:hidden">
+      <span class="group-open:hidden">{p.label}</span>
+      <span class="hidden group-open:inline">Thu gọn</span>
+      <Icon name="ChevronDown" class="size-4 transition-transform group-open:rotate-180" />
+    </summary>
+    {p.children}
+  </details>
+);
+
+export const Stars = (p: { value: number }) => {
+  const v = Math.round(Number(p.value));
+  return (
+    <span class="inline-flex text-amber-500" role="img" aria-label={`${v} trên 5 sao`}>
+      {[1, 2, 3, 4, 5].map((i) => <Icon name="Star" class={`size-3.5 ${i <= v ? 'fill-current' : 'text-border-strong'}`} />)}
+    </span>
+  );
+};
 
 export const Empty = (p: { children: Child }) => <p class="py-6 text-center text-sm text-muted">{p.children}</p>;
 

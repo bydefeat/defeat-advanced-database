@@ -18,6 +18,8 @@ export class DataRouter implements OnModuleInit, OnApplicationShutdown {
     for (const r of REGIONS) {
       const orm = await MikroORM.init({
         name: r.shard,
+        // each ORM needs its own context: with the shared default, any em used inside a transaction resolves to that transaction's shard
+        contextName: r.shard,
         entities: PG_ENTITIES,
         host: config.pgHost,
         port: r.pgPort,
@@ -29,7 +31,7 @@ export class DataRouter implements OnModuleInit, OnApplicationShutdown {
       });
       this.shards.set(r.id, orm);
     }
-    this.mongoOrm = await MongoORM.init({ entities: MONGO_ENTITIES, clientUrl: config.mongosUrl, dbName: config.dbName });
+    this.mongoOrm = await MongoORM.init({ contextName: 'mongo', entities: MONGO_ENTITIES, clientUrl: config.mongosUrl, dbName: config.dbName });
     await this.loadProvinces();
     this.log.log(`connected: ${REGIONS.length} PG shards (+replicas), mongos ${config.mongosUrl}`);
   }

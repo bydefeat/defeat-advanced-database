@@ -1,6 +1,9 @@
 import type { Child } from 'hono/jsx';
 import { Combobox, Icon } from './ui.js';
 
+// Cloudflare caches these files for hours: a new URL per restart makes a deploy show up at once
+const VERSION = Date.now().toString(36);
+
 type NavItem = { href: string; label: string; icon: Parameters<typeof Icon>[0]['name'] };
 
 const NAV: { label?: string; items: NavItem[] }[] = [
@@ -27,7 +30,7 @@ const isActive = (href: string, path: string) => (href === '/' ? path === '/' : 
 
 function Sidebar(p: { path: string }) {
   return (
-    <aside class="fixed inset-y-0 left-0 z-40 flex w-60 -translate-x-full flex-col bg-surface shadow-modal transition-transform duration-[350ms] ease-[cubic-bezier(0.32,0.72,0,1)] peer-checked:translate-x-0 peer-checked:duration-500 lg:static lg:translate-x-0 lg:shadow-none motion-reduce:transition-none">
+    <aside class="fixed inset-y-0 left-0 z-40 flex w-60 -translate-x-full flex-col bg-surface shadow-modal transition-transform duration-[350ms] ease-[cubic-bezier(0.32,0.72,0,1)] peer-checked:translate-x-0 peer-checked:duration-500 lg:sticky lg:h-dvh lg:translate-x-0 lg:shadow-none motion-reduce:transition-none">
       <div class="flex h-16 shrink-0 items-center gap-2.5 border-b border-border px-5">
         <span class="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Icon name="Citrus" class="size-[18px]" /></span>
         <span class="text-base font-semibold">PeakData</span>
@@ -73,12 +76,12 @@ export function Layout(props: { title: string; path: string; opts?: PageOpts; ch
         <title>{props.title} · PeakData</title>
         <link rel="stylesheet" href="/vendor/inter/index.css" />
         <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
-        <link rel="stylesheet" href="/assets/app.css" />
+        <link rel="stylesheet" href={`/assets/app.css?v=${VERSION}`} />
         <script src="/vendor/htmx/htmx.min.js"></script>
         <script src="/vendor/htmx-sse/sse.js"></script>
         <script src="/vendor/apexcharts/apexcharts.min.js"></script>
         <script src="/vendor/leaflet/leaflet.js"></script>
-        <script type="module" src="/client/ui.js"></script>
+        <script type="module" src={`/client/ui.js?v=${VERSION}`}></script>
       </head>
       <body hx-boost="true" class="bg-background font-sans text-sm text-foreground">
         <div class="flex min-h-dvh">

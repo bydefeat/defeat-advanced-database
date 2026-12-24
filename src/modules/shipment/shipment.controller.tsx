@@ -56,7 +56,6 @@ export class ShipmentController {
   private async panel(region: number, id: number) {
     const [s, points] = await Promise.all([this.shipments.get(region, id), this.shipments.track(region, id)]);
     const path = points.map((p) => [p.loc.coordinates[1], p.loc.coordinates[0]]);
-    const mapId = `map-${region}-${id}`;
     return (
       <Card flush>
         <header class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-5">
@@ -69,16 +68,17 @@ export class ShipmentController {
             </form>
           )}
         </header>
-        <div id={mapId} class="h-72 bg-background sm:h-96"></div>
-        {path.length === 0 && <p class="border-b border-border px-5 py-2 text-xs text-muted">Chuyến này chưa có dữ liệu GPS.</p>}
+        {/* no id on the map: htmx restores the attributes of elements whose id was on the previous page, which strips Leaflet's own class and style */}
+        <div class="relative isolate h-72 overflow-hidden bg-background sm:h-96"></div>
         <script>{raw(`(() => {
-          const el = document.getElementById(${JSON.stringify(mapId)}); if (!el || el._map) return;
+          const el = document.currentScript.previousElementSibling;
           const path = ${JSON.stringify(path)};
-          const map = L.map(el, { zoomControl: true, attributionControl: true }).setView(path[0] ?? [10.77, 106.7], 9); el._map = map;
+          const map = L.map(el, { zoomControl: true, attributionControl: true }).setView(path[0] ?? [10.77, 106.7], 9);
           L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
           if (path.length) { const line = L.polyline(path, { color: '#0f766e', weight: 4 }).addTo(map); map.fitBounds(line.getBounds(), { padding: [24, 24] });
             L.circleMarker(path[0], { radius: 5, color: '#707070', fillOpacity: 1 }).addTo(map); L.circleMarker(path.at(-1), { radius: 7, color: '#0f766e', fillOpacity: 1 }).addTo(map); }
         })();`)}</script>
+        {path.length === 0 && <p class="border-b border-border px-5 py-2 text-xs text-muted">Chuyến này chưa có dữ liệu GPS.</p>}
         <dl class="grid grid-cols-2 gap-x-6 gap-y-3 p-4 text-sm sm:p-5">
           <div><dt class="text-muted">Đơn hàng</dt><dd><a class="font-mono font-medium hover:text-primary" href={`/orders/${s.order_region_id}/${s.order_id}`}>DH-{s.order_region_id}-{s.order_id}</a></dd></div>
           <div><dt class="text-muted">Kho xuất</dt><dd class="truncate">{s.warehouse}</dd></div>

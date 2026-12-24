@@ -6,7 +6,7 @@ import { config } from '@/config.js';
 
 const MAX_ATTEMPTS = 10;
 
-type OutboxRow = { id: string; aggregate: string; aggregate_id: string; event_type: string; payload: Record<string, any>; created_at: Date };
+type OutboxRow = { id: string; aggregate: string; aggregate_id: string; event_type: string; payload: Record<string, any>; created_at: string };
 
 @Injectable()
 export class OutboxService {
@@ -59,9 +59,8 @@ export class OutboxService {
       await trace.updateOne(
         { region_id: p.region_id, batch_code: p.batch_code },
         {
-          $setOnInsert: { _id: p.batch_code, documents: [], images: [], inspection_notes: null },
+          $setOnInsert: { _id: p.batch_code, documents: [], images: [], inspection_notes: null, timeline: [{ t: p.harvest.date, event: 'harvested', by: `farm ${p.farm.id}`, outbox_id: row.id }] },
           $set: { fruit: p.fruit, farm: p.farm, harvest: p.harvest },
-          $addToSet: { timeline: { t: p.harvest.date, event: 'harvested', by: `farm ${p.farm.id}`, outbox_id: row.id } },
         },
         { upsert: true },
       );
@@ -69,7 +68,7 @@ export class OutboxService {
     }
     const res = await trace.updateOne(
       { region_id: p.batch_region_id, batch_code: p.batch_code },
-      { $addToSet: { timeline: { t: row.created_at.toISOString(), event: row.event_type, ...p.timeline, outbox_id: row.id } } },
+      { $addToSet: { timeline: { t: new Date(row.created_at).toISOString(), event: row.event_type, ...p.timeline, outbox_id: row.id } } },
     );
     if (res.matchedCount === 0) throw new Error(`traceability ${p.batch_code} missing (will retry)`);
   }
@@ -78,6 +77,7 @@ export class OutboxService {
   async reconcile() {
     const report: { region_id: number; pg: number; mongo: number; requeued: number }[] = [];
     for (const regionId of this.router.regionIds()) {
+      await this.router.em(regionId).execute('update outbox set attempts = 0 where processed_at is null and attempts >= ?', [MAX_ATTEMPTS]);
       const batches = await this.router.read<{ batch_code: string }>(regionId, 'select batch_code from batch');
       const docs = await this.router.collection('traceability').find({ region_id: regionId }, { projection: { batch_code: 1 } }).toArray();
       const have = new Set(docs.map((d) => d.batch_code));
@@ -93,7 +93,8 @@ export class OutboxService {
            from batch b join fruit f on f.id = b.fruit_id
            join farm fa on fa.region_id = b.region_id and fa.id = b.farm_id
            join province pr on pr.id = fa.province_id
-           where b.batch_code in (?)`,
+           where b.batch_code in (?)
+             and not exists (select 1 from outbox o where o.processed_at is null and o.event_type = 'batch.created' and o.aggregate_id = b.batch_code)`,
           [missing],
         );
       }

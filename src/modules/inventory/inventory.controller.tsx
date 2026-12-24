@@ -2,9 +2,37 @@ import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { int, num, ref, str } from '@/core/http/validate.js';
 import { page } from '@/core/views/layout.js';
-import { Badge, Card, Combobox, Drawer, Empty, Field, Icon, NumberInput, ProgressBar, RegionTag, Segmented, Select, ShardWarning, btn, fmtNum, formButton, openDrawer, regionName, regionSegments } from '@/core/views/ui.js';
+import { Badge, Card, Combobox, Drawer, Empty, Field, Icon, More, NumberInput, ProgressBar, RegionTag, Segmented, Select, ShardWarning, btn, fmtNum, formButton, openDrawer, regionName, regionSegments } from '@/core/views/ui.js';
 import { BatchService } from '@/modules/batch/batch.service.js';
-import { InventoryService } from './inventory.service.js';
+import { InventoryService, type WarehouseRow } from './inventory.service.js';
+
+const FIRST = 6;
+const GRID = 'grid gap-3 sm:grid-cols-2 xl:grid-cols-3';
+
+const WarehouseCard = ({ w }: { w: WarehouseRow & { region_id: number; fill: number } }) => (
+  <article class="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
+    <div class="flex items-start gap-3">
+      <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-background text-foreground/70"><Icon name={w.cold_storage ? 'Snowflake' : 'Warehouse'} /></span>
+      <div class="min-w-0 flex-1">
+        <h3 class="truncate text-base font-semibold" data-tip={w.name}>{w.name}</h3>
+        <p class="truncate text-sm text-muted">{w.province}</p>
+      </div>
+      <RegionTag id={w.region_id} />
+    </div>
+    <div class="flex flex-col gap-2">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class={`text-xl font-semibold tabular-nums ${w.fill > 100 ? 'text-rose-700' : w.fill >= 90 ? 'text-amber-700' : ''}`}>{fmtNum(w.fill, 0)}%</span>
+        <span class="text-sm text-muted tabular-nums">{fmtNum(w.stock_kg)} / {fmtNum(w.capacity_kg)} kg</span>
+      </div>
+      <ProgressBar value={w.fill} tone={w.fill > 100 ? 'danger' : w.fill >= 90 ? 'warning' : undefined} label={`Lấp đầy ${w.name}`} />
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {w.cold_storage && <Badge tone="info" label="Kho lạnh" />}
+      {w.fill > 100 ? <Badge tone="danger" label="Vượt sức chứa" /> : w.fill >= 90 && <Badge tone="warning" label="Sắp đầy" />}
+      {Number(w.stock_kg) === 0 && <Badge tone="neutral" label="Đang trống" />}
+    </div>
+  </article>
+);
 
 @Controller()
 export class InventoryController {
@@ -44,31 +72,9 @@ export class InventoryController {
         {shown.length === 0 ? (
           <Card><Empty>Chưa có kho nào ở miền này.</Empty></Card>
         ) : (
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {shown.map((w) => (
-              <article class="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
-                <div class="flex items-start gap-3">
-                  <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-background text-foreground/70"><Icon name={w.cold_storage ? 'Snowflake' : 'Warehouse'} /></span>
-                  <div class="min-w-0 flex-1">
-                    <h3 class="truncate text-base font-semibold" data-tip={w.name}>{w.name}</h3>
-                    <p class="truncate text-sm text-muted">{w.province}</p>
-                  </div>
-                  <RegionTag id={w.region_id} />
-                </div>
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-baseline justify-between gap-2">
-                    <span class={`text-xl font-semibold tabular-nums ${w.fill >= 90 ? 'text-amber-700' : ''}`}>{fmtNum(w.fill, 0)}%</span>
-                    <span class="text-sm text-muted tabular-nums">{fmtNum(w.stock_kg)} / {fmtNum(w.capacity_kg)} kg</span>
-                  </div>
-                  <ProgressBar value={w.fill} tone={w.fill >= 90 ? 'warning' : undefined} label={`Lấp đầy ${w.name}`} />
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  {w.cold_storage && <Badge tone="info" label="Kho lạnh" />}
-                  {w.fill >= 90 && <Badge tone="warning" label="Sắp đầy" />}
-                  {Number(w.stock_kg) === 0 && <Badge tone="neutral" label="Đang trống" />}
-                </div>
-              </article>
-            ))}
+          <div>
+            <div class={GRID}>{shown.slice(0, FIRST).map((w) => <WarehouseCard w={w} />)}</div>
+            {shown.length > FIRST && <More label={`Xem tất cả ${shown.length} kho`}><div class={GRID}>{shown.slice(FIRST).map((w) => <WarehouseCard w={w} />)}</div></More>}
           </div>
         )}
         <Drawer id="receive" title="Nhập kho">

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync, mkdtempSync, mkdirSync, existsSync, cpSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -37,6 +38,14 @@ const PROVINCES = [
   { id: 87, gso: '87', name: 'Đồng Tháp', region: 3 },
 ];
 
+const POS: Record<number, [lat: number, lng: number]> = {
+  1: [21.03, 105.85], 31: [20.86, 106.68], 24: [21.27, 106.2], 14: [21.33, 103.91], 33: [20.65, 106.06],
+  48: [16.05, 108.2], 46: [16.46, 107.59], 66: [12.67, 108.04], 56: [12.24, 109.19], 51: [15.12, 108.8],
+  79: [10.78, 106.7], 82: [10.36, 106.36], 83: [10.24, 106.37], 86: [10.25, 105.97], 87: [10.46, 105.63],
+};
+// quốc lộ 1, bắc xuống nam: chuyến dài đi qua các điểm này thay vì cắt thẳng qua Lào hoặc ra biển
+const HIGHWAY: [number, number][] = [[20.25, 105.97], [18.67, 105.69], [16.46, 107.59], [16.05, 108.2], [15.12, 108.8], [13.77, 109.22], [12.24, 109.19], [10.93, 108.1]];
+
 const CUSTOMER_TYPE: Record<string, string> = { 'Đại lý sỉ': 'wholesaler', 'Nhà xuất khẩu': 'exporter', 'Siêu thị': 'supermarket', 'Cửa hàng bán lẻ': 'retailer' };
 const CERTIFICATION: Record<string, string> = { VietGAP: 'VietGAP', GlobalGAP: 'GlobalGAP', Organic: 'Organic', None: 'Basic', Basic: 'Basic' };
 const GRADE: Record<string, string> = { 'Loại 1': 'A', 'Loại 2': 'B', 'Loại 3': 'C' };
@@ -56,7 +65,19 @@ const province = (id: number) => PROVINCES.find((p) => p.id === id)!;
 const slotOf = (slots: number[], id: number) => province(slots[(id - 1) % slots.length]);
 const num = (value: string) => (value === '' ? null : Number(value));
 const bool = (value: string) => value.toLowerCase() === 'true';
-const stamp = (value: string) => (value ? `${value.replace(' ', 'T')}${TZ}` : null);
+const HOUR = 3600_000;
+const NOW = Date.now();
+const local = (value: string) => Date.parse(`${value.replace(' ', 'T').replace('Z', '')}${TZ}`);
+// N1 xuất dữ liệu tại một thời điểm cố định: dời giao dịch theo số ngày chẵn để bộ dữ liệu kết thúc ở hiện tại. Ngày thu hoạch giữ nguyên vì nằm trong mã lô.
+const SHIFT = Math.floor((NOW - Math.max(...csv('shipment').map((r) => local(r.depart_at)))) / (24 * HOUR)) * 24 * HOUR;
+const iso = (ms: number) => new Date(ms).toISOString();
+const stamp = (value: string) => iso(local(value) + SHIFT);
+const spread = (n: number) => ((n * 2654435761) % 2 ** 32) / 2 ** 32;
+const sum = (rows: { batch_id: number; qty_kg: number }[]) => {
+  const out = new Map<number, number>();
+  for (const r of rows) out.set(r.batch_id, (out.get(r.batch_id) ?? 0) + r.qty_kg);
+  return out;
+};
 const regionCode = (region: number) => REGIONS.find((r) => r.id === region)!.code;
 
 const farms = csv('farm').map((r) => {
@@ -98,17 +119,6 @@ console.log(`batch: ${harvestFixed} harvest dates moved before their first order
 const batchById = new Map(batches.map((b) => [b.id, b]));
 const batchByCode = new Map(batches.map((b) => [b.batch_code, b]));
 
-const inspections = csv('quality_inspection').map((r) => {
-  const batch = batchById.get(Number(r.batch_id))!;
-  return { region_id: batch.region_id, id: Number(r.id), batch_id: batch.id, inspected_at: stamp(r.inspected_at), grade: mapped(GRADE, r.grade, 'grade'), brix: num(r.brix), defect_pct: num(r.defect_pct), result: mapped(RESULT, r.result, 'result') };
-});
-
-const inventory = csv('inventory').map((r) => {
-  const warehouse = warehouseById.get(Number(r.warehouse_id))!;
-  const batch = batchById.get(Number(r.batch_id))!;
-  return { region_id: warehouse.region_id, warehouse_id: warehouse.id, batch_region_id: batch.region_id, batch_id: batch.id, qty_kg: Number(r.qty_kg), updated_at: stamp(r.updated_at) };
-});
-
 const customers = csv('customer').map((r) => {
   const p = slotOf(MARKET_SLOTS, Number(r.id));
   const street = r.address.split(',').slice(0, -1).join(',').trim();
@@ -133,23 +143,84 @@ const orderItems = orderItemsRaw.map((r) => {
   return { region_id: order.region_id, order_id: order.id, batch_region_id: batch.region_id, batch_id: batch.id, qty_kg: Number(r.qty_kg), price_per_kg: Number(r.price_per_kg) };
 });
 
-const shipments = csv('shipment').map((r) => {
-  const warehouse = warehouseById.get(Number(r.from_warehouse_id))!;
-  const order = orderById.get(Number(r.order_id))!;
-  return { region_id: warehouse.region_id, id: Number(r.id), order_region_id: order.region_id, order_id: order.id, vehicle_id: num(r.vehicle_id), from_warehouse_id: warehouse.id, depart_at: stamp(r.depart_at), arrive_at: stamp(r.arrive_at), status: mapped(SHIPMENT_STATUS, r.status, 'shipment status') };
+const near = (provinceId: number, seed: number): [number, number] => [POS[provinceId][0] + (spread(seed) - 0.5) * 0.12, POS[provinceId][1] + (spread(seed + 7919) - 0.5) * 0.12];
+const km = (a: [number, number], b: [number, number]) => 111 * Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos((a[0] * Math.PI) / 180));
+function route(warehouse: (typeof warehouses)[number], customer: (typeof customers)[number]) {
+  const from = near(warehouse.province_id, warehouse.id);
+  const to = near(customer.province_id, customer.id + 1000);
+  const [north, south] = from[0] > to[0] ? [from, to] : [to, from];
+  const via = north[0] - south[0] > 1.5 ? HIGHWAY.filter((p) => p[0] < north[0] - 0.3 && p[0] > south[0] + 0.3) : [];
+  return [from, ...(from === north ? via : [...via].reverse()), to];
+}
+const roadKm = (path: [number, number][]) => path.slice(1).reduce((s, p, i) => s + km(path[i], p), 0);
+const KMH = 50;
+
+const vehicles = csv('vehicle').map((r) => ({ id: Number(r.id), plate: r.plate, capacity_kg: Number(r.capacity_kg), refrigerated: bool(r.refrigerated) }));
+const itemsOf = Map.groupBy(orderItems, (it) => it.order_id);
+function ship(id: number, order: (typeof orders)[number], warehouse: (typeof warehouses)[number], vehicle_id: number, depart: number) {
+  const path = route(warehouse, customerById.get(order.customer_id)!);
+  const arrive = depart + (1 + roadKm(path) / KMH) * HOUR;
+  const done = arrive <= NOW;
+  order.status = done ? 'delivered' : 'shipped';
+  return { region_id: warehouse.region_id, id, order_region_id: order.region_id, order_id: order.id, vehicle_id, from_warehouse_id: warehouse.id, depart_at: iso(depart), arrive_at: done ? iso(arrive) : null, status: done ? 'delivered' : 'in_transit' };
+}
+const shipments = csv('shipment').map((r) => ship(Number(r.id), orderById.get(Number(r.order_id))!, warehouseById.get(Number(r.from_warehouse_id))!, Number(r.vehicle_id), local(r.depart_at) + SHIFT));
+const shipmentItems = csv('shipment_item').map((r) => {
+  const batch = batchById.get(Number(r.batch_id))!;
+  return { region_id: shipments.find((s) => s.id === Number(r.shipment_id))!.region_id, shipment_id: Number(r.shipment_id), batch_region_id: batch.region_id, batch_id: batch.id, qty_kg: Number(r.qty_kg) };
 });
+// đơn còn mở quá 3 ngày coi như đã được giao, để mục "Cần xử lý" chỉ còn việc thật sự mới
+let nextShipment = Math.max(...shipments.map((s) => s.id)) + 1;
+for (const o of orders) {
+  if ((o.status !== 'pending' && o.status !== 'processing') || NOW - Date.parse(o.order_date) < 72 * HOUR) continue;
+  const items = itemsOf.get(o.id);
+  if (!items) continue;
+  const depots = warehouses.filter((w) => w.region_id === o.region_id);
+  const kg = items.reduce((s, it) => s + it.qty_kg, 0);
+  const fits = vehicles.filter((v) => v.capacity_kg >= kg);
+  const s = ship(nextShipment++, o, depots[o.id % depots.length], fits[o.id % fits.length].id, Date.parse(o.order_date) + (6 + spread(o.id) * 30) * HOUR);
+  shipments.push(s);
+  for (const it of items) shipmentItems.push({ region_id: s.region_id, shipment_id: s.id, batch_region_id: it.batch_region_id, batch_id: it.batch_id, qty_kg: it.qty_kg });
+}
 const shipmentById = new Map(shipments.map((s) => [s.id, s]));
 
-const shipmentItems = csv('shipment_item').map((r) => {
-  const shipment = shipmentById.get(Number(r.shipment_id))!;
+const shipped = sum(shipmentItems);
+const reserved = sum(orderItems.filter((it) => ['pending', 'processing'].includes(orderById.get(it.order_id)!.status)));
+const sellable = (batchId: number) => shipped.has(batchId) || reserved.has(batchId);
+
+const harvestSource = new Map(csv('batch').map((r) => [Number(r.id), r.harvest_date]));
+const inspections = csv('quality_inspection').map((r) => {
   const batch = batchById.get(Number(r.batch_id))!;
-  return { region_id: shipment.region_id, shipment_id: shipment.id, batch_region_id: batch.region_id, batch_id: batch.id, qty_kg: Number(r.qty_kg) };
+  // lô đã dời ngày thu hoạch thì dời ngày kiểm định theo
+  const moved = Date.parse(batch.harvest_date) - Date.parse(harvestSource.get(batch.id)!);
+  const result = mapped(RESULT, r.result, 'result');
+  const grade = mapped(GRADE, r.grade, 'grade');
+  // ứng dụng quy định hạng C là không đạt
+  return { region_id: batch.region_id, id: Number(r.id), batch_id: batch.id, inspected_at: iso(local(`${r.inspected_at.slice(0, 10)} 09:00:00`) + moved), grade: result === 'pass' && grade === 'C' ? 'B' : grade, brix: num(r.brix), defect_pct: num(r.defect_pct), result };
+});
+// lô bị từ chối nhưng đã bán: phân loại lại, bỏ quả lỗi rồi kiểm định lại. Lô bị từ chối chưa bán thì không nhập kho.
+const rejected = new Set(inspections.filter((q) => q.result === 'fail' && !sellable(q.batch_id)).map((q) => q.batch_id));
+let nextInspection = Math.max(...inspections.map((q) => q.id)) + 1;
+for (const q of inspections.filter((x) => x.result === 'fail' && !rejected.has(x.batch_id)))
+  inspections.push({ ...q, id: nextInspection++, inspected_at: iso(Date.parse(q.inspected_at) + 6 * HOUR), grade: 'B', defect_pct: Math.min(9, Math.round((q.defect_pct ?? 0) * 4) / 10), result: 'pass' });
+
+const FILL_LIMIT = 0.85;
+const load = new Map<number, number>();
+const room = (w: (typeof warehouses)[number]) => (w.capacity_kg ?? 0) * FILL_LIMIT - (load.get(w.id) ?? 0);
+const inventory = csv('inventory').flatMap((r) => {
+  const batch = batchById.get(Number(r.batch_id))!;
+  const left = batch.qty_kg - (shipped.get(batch.id) ?? 0);
+  const qty_kg = Math.round(Math.max(Math.min(Number(r.qty_kg), left), reserved.get(batch.id) ?? 0) * 100) / 100;
+  if (rejected.has(batch.id) || qty_kg <= 0) return [];
+  const planned = warehouseById.get(Number(r.warehouse_id))!;
+  const warehouse = room(planned) >= qty_kg ? planned : warehouses.filter((w) => w.region_id === planned.region_id).sort((a, b) => room(b) - room(a))[0];
+  load.set(warehouse.id, (load.get(warehouse.id) ?? 0) + qty_kg);
+  return [{ region_id: warehouse.region_id, warehouse_id: warehouse.id, batch_region_id: batch.region_id, batch_id: batch.id, qty_kg, updated_at: stamp(r.updated_at) }];
 });
 
 const regions = REGIONS.map((r) => ({ id: r.id, code: r.code, name: r.name }));
 const provinces = PROVINCES.map((p) => ({ id: p.id, gso_code: p.gso, name: p.name, region_id: p.region }));
 const fruits = csv('fruit').map((r) => ({ id: Number(r.id), name_vi: r.name_vi, name_en: r.name_en || null, hs_code: r.hs_code || null, fao_code: r.fao_code || null, shelf_life_days: num(r.shelf_life_days), opt_temp_c: num(r.opt_temp_c) }));
-const vehicles = csv('vehicle').map((r) => ({ id: Number(r.id), plate: r.plate, capacity_kg: num(r.capacity_kg), refrigerated: bool(r.refrigerated) }));
 
 const literal = (value: unknown): string => {
   if (value === null || value === undefined) return 'NULL';
@@ -206,54 +277,102 @@ function run(cmd: string, args: string[], input?: string) {
 const date = (value: string) => ({ $date: new Date(value).toISOString() });
 const warehouseRegion = (id: number) => warehouseById.get(id)?.region_id;
 
+// giữ khớp với TEMP_LIMIT_C và HUMIDITY_MIN_PCT trong sensor.service.ts
+const TEMP_LIMIT_C = 8;
+const HUMIDITY_MIN_PCT = 80;
+let readingNo = 0;
+// nguồn Fruit Spoilage đo ở nhiệt độ phòng (21-27°C): quy về dải kho lạnh, giữ nguyên thứ tự nóng lạnh
+const chilled = (r: any) => ({ ...r, t: iso(local(r.t) + SHIFT), temp_c: Math.round(((r.temp_c - 20) * 1.1 + spread(++readingNo) * 1.6) * 10) / 10 });
+const alertsOf = (r: any) => [
+  ...(r.temp_c > TEMP_LIMIT_C ? [{ t: r.t, type: 'temp_high', threshold_c: TEMP_LIMIT_C, value: r.temp_c }] : []),
+  ...(r.humidity_pct < HUMIDITY_MIN_PCT ? [{ t: r.t, type: 'humidity_low', value: r.humidity_pct }] : []),
+];
+
 const BUCKET_MS = 60 * 60 * 1000;
 const buckets = new Map<string, { _id: string; region_id: number; source: any; window_start: Date; readings: any[]; alerts: any[] }>();
 for (const d of jsonl('sensor_readings')) {
   const region_id = d.source.type === 'warehouse' ? warehouseRegion(d.source.warehouse_id) : shipmentById.get(d.source.shipment_id)?.region_id;
   if (!region_id) throw new Error(`sensor ${d._id}: unknown source`);
-  for (const reading of d.readings) {
+  for (const reading of d.readings.map(chilled)) {
     const start = new Date(Math.floor(new Date(reading.t).getTime() / BUCKET_MS) * BUCKET_MS);
     const key = `SR-${region_id}-${d.source.type === 'warehouse' ? `W${d.source.warehouse_id}` : `S${d.source.shipment_id}`}-${start.toISOString().slice(0, 13)}`;
     const bucket = buckets.get(key) ?? { _id: key, region_id, source: d.source, window_start: start, readings: [], alerts: [] };
     bucket.readings.push(reading);
-    bucket.alerts.push(...d.alerts.filter((a: any) => a.t === reading.t));
+    bucket.alerts.push(...alertsOf(reading));
     buckets.set(key, bucket);
   }
 }
 const sensors = [...buckets.values()].map((b) => ({ ...b, readings: b.readings.sort((x, y) => x.t.localeCompare(y.t)), window_start: { $date: b.window_start.toISOString() } }));
-const gps = jsonl('gps_tracks').map((d) => {
-  const shipment = shipmentById.get(d.shipment_id);
-  if (!shipment) throw new Error(`gps ${d._id}: unknown shipment`);
-  return { ...d, region_id: shipment.region_id };
+const plateOf = new Map(vehicles.map((v) => [v.id, v.plate]));
+const gps = shipments.map((s) => {
+  const path = route(warehouseById.get(s.from_warehouse_id)!, customerById.get(orderById.get(s.order_id)!.customer_id)!);
+  const depart = Date.parse(s.depart_at);
+  const total = roadKm(path);
+  const hours = 1 + total / KMH;
+  const progress = Math.min(1, (NOW - depart) / (hours * HOUR));
+  const steps = Math.max(6, Math.min(24, Math.ceil(hours)));
+  const points = Array.from({ length: steps + 1 }, (_, i) => {
+    const f = (progress * i) / steps;
+    let rest = f * total;
+    let k = 1;
+    while (k < path.length - 1 && rest > km(path[k - 1], path[k])) rest -= km(path[k - 1], path[k++]);
+    const part = Math.min(1, rest / (km(path[k - 1], path[k]) || 1));
+    const at = (axis: 0 | 1) => Math.round((path[k - 1][axis] + (path[k][axis] - path[k - 1][axis]) * part) * 1e5) / 1e5;
+    return { t: iso(depart + f * hours * HOUR), loc: { type: 'Point', coordinates: [at(1), at(0)] }, speed_kmh: i === 0 || f === 1 ? 0 : Math.round(KMH - 8 + spread(s.id * 31 + i) * 16) };
+  });
+  return { _id: `GPS-SHP-${s.id}`, region_id: s.region_id, shipment_id: s.id, vehicle_plate: plateOf.get(s.vehicle_id), points };
 });
 const storedOf = new Map<number, { warehouse_id: number; region_id: number }[]>();
 for (const i of inventory) storedOf.set(i.batch_id, [...(storedOf.get(i.batch_id) ?? []), { warehouse_id: i.warehouse_id, region_id: i.region_id }]);
 const shippedOf = new Map<number, (typeof shipments)[number][]>();
 for (const it of shipmentItems) {
   const s = shipmentById.get(it.shipment_id)!;
-  if (s.depart_at) shippedOf.set(it.batch_id, [...(shippedOf.get(it.batch_id) ?? []), s]);
+  shippedOf.set(it.batch_id, [...(shippedOf.get(it.batch_id) ?? []), s]);
 }
 const imagesOf = (d: any, harvestDate: string) =>
-  (d.images ?? []).map((im: Record<string, unknown>, i: number) => ({ ...im, taken_at: `${harvestDate}T${String(9 + i).padStart(2, '0')}:00:00Z` }));
+  (d.images ?? []).map((im: Record<string, unknown>, i: number) => ({ ...im, taken_at: iso(local(`${harvestDate} ${String(9 + i).padStart(2, '0')}:00:00`)) }));
 
+const fruitById = new Map(fruits.map((f) => [f.id, f]));
 const trace = jsonl('traceability').map((d) => {
   const code = oldCode.get(d.batch_code);
   const batch = code ? batchByCode.get(code) : undefined;
   if (!batch) throw new Error(`trace ${d._id}: unknown batch`);
   const farm = farmById.get(batch.farm_id)!;
   const timeline = [
-    ...d.timeline.map((e: any) => (e.event === 'harvested' ? { ...e, t: `${batch.harvest_date}T07:00:00Z` } : e)),
-    ...(storedOf.get(batch.id) ?? []).map((w) => ({ t: `${batch.harvest_date}T08:00:00Z`, event: 'stored', warehouse_id: w.warehouse_id, region_id: w.region_id })),
-    ...(shippedOf.get(batch.id) ?? []).map((s) => ({ t: new Date(s.depart_at!).toISOString(), event: 'shipped', shipment_id: s.id, region_id: s.region_id })),
+    ...d.timeline.map((e: any) => (e.event === 'harvested' ? { ...e, t: iso(local(`${batch.harvest_date} 07:00:00`)) } : e)),
+    ...(storedOf.get(batch.id) ?? []).map((w) => ({ t: iso(local(`${batch.harvest_date} 08:00:00`)), event: 'stored', warehouse_id: w.warehouse_id, region_id: w.region_id })),
+    ...(shippedOf.get(batch.id) ?? []).flatMap((s) => [{ t: s.depart_at, event: 'shipped', shipment_id: s.id, region_id: s.region_id }, ...(s.arrive_at ? [{ t: s.arrive_at, event: 'delivered', shipment_id: s.id, region_id: s.region_id }] : [])]),
   ].sort((a, b) => a.t.localeCompare(b.t));
-  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, harvest: { ...d.harvest, date: batch.harvest_date }, farm: { ...d.farm, province: province(farm.province_id).name, certification: farm.certification }, timeline, images: imagesOf(d, batch.harvest_date) };
+  return { ...d, _id: batch.batch_code, batch_code: batch.batch_code, region_id: batch.region_id, fruit: { ...d.fruit, hs_code: fruitById.get(batch.fruit_id)!.hs_code }, harvest: { ...d.harvest, date: batch.harvest_date }, farm: { ...d.farm, province: province(farm.province_id).name, certification: farm.certification }, timeline, images: imagesOf(d, batch.harvest_date) };
 });
-const reviews = jsonl('reviews').map((d) => {
-  const customer = customerById.get(d.customer_id);
-  const code = oldCode.get(d.batch_code);
-  if (!customer || !code) throw new Error(`review ${d._id}: unknown customer or batch`);
-  return { ...d, region_id: customer.region_id, batch_code: code, rating: Number(d.rating), created_at: date(d.created_at) };
+// chỉ giữ đánh giá tiếng Việt: 1.000 đánh giá Amazon nói về bánh kẹo, mì, cà phê chứ không phải trái cây tươi. Mỗi đánh giá gắn với một lô khách đã nhận.
+const received = shipmentItems.flatMap((it) => {
+  const s = shipmentById.get(it.shipment_id)!;
+  return s.arrive_at ? [{ batch: batchById.get(it.batch_id)!, order: orderById.get(s.order_id)!, at: Date.parse(s.arrive_at) }] : [];
 });
+const reviews = jsonl('reviews').filter((d) => d.lang === 'vi').map((d, i, all) => {
+  const { batch, order, at } = received[Math.floor((i * received.length) / all.length)];
+  return { ...d, region_id: order.region_id, customer_id: order.customer_id, order_id: order.id, batch_code: batch.batch_code, rating: Number(d.rating), created_at: date(iso(at + (0.1 + spread(i) * 0.9) * Math.min(120 * HOUR, NOW - at))) };
+});
+
+// kiểm tra tính hợp lý trước khi ghi đè database
+{
+  const stock = sum(inventory);
+  for (const b of batches) assert((shipped.get(b.id) ?? 0) + (stock.get(b.id) ?? 0) <= b.qty_kg + 0.02, `lô ${b.id}: xuất và tồn vượt thu hoạch`);
+  for (const w of warehouses) assert((load.get(w.id) ?? 0) <= (w.capacity_kg ?? 0), `kho ${w.id} vượt sức chứa`);
+  for (const s of shipments) {
+    const o = orderById.get(s.order_id)!;
+    assert(s.depart_at >= o.order_date && Date.parse(s.depart_at) <= NOW, `chuyến ${s.id}: sai giờ xuất`);
+    assert.equal(o.status, s.status === 'delivered' ? 'delivered' : 'shipped');
+  }
+  assert.equal(new Set(shipments.map((s) => s.order_id)).size, shipments.length);
+  const withShipment = new Set(shipments.map((s) => s.order_id));
+  for (const o of orders) assert(withShipment.has(o.id) === ['shipped', 'delivered'].includes(o.status), `đơn ${o.id}: trạng thái không khớp chuyến`);
+  const latest = new Map(inspections.map((q) => [q.batch_id, q]));
+  for (const it of [...shipmentItems, ...inventory]) assert(latest.get(it.batch_id)?.result !== 'fail', `lô ${it.batch_id} không đạt mà vẫn bán hoặc còn tồn`);
+  for (const it of shipmentItems) assert((latest.get(it.batch_id)?.inspected_at ?? '') <= shipmentById.get(it.shipment_id)!.depart_at, `lô ${it.batch_id}: xuất trước khi kiểm định đạt`);
+  for (const g of gps) assert.equal(g.points[0].t, shipmentById.get(g.shipment_id)!.depart_at);
+}
 
 function placeholderPdf(title: string, file: string) {
   const text = [title, `File: ${file}`, 'Tep minh hoa - du lieu gia lap cho do an PeakData, khong phai chung nhan that.'].map((line) => line.replace(/[^ -~]/g, '?').replace(/[()\\]/g, '\\$&'));
