@@ -3,7 +3,7 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { str } from '@/core/http/validate.js';
 import { PageHeader, page } from '@/core/views/layout.js';
-import { Badge, Banner, Card, Drawer, Dropzone, Empty, Field, Icon, NumberInput, RegionTag, Select, Stars, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, regionName, statusLabel } from '@/core/views/ui.js';
+import { Badge, Banner, Card, Drawer, Dropzone, Empty, Field, Icon, More, NumberInput, RegionTag, Select, Stars, btn, fmtDate, fmtDateTime, fmtNum, fmtVnd, formButton, openDrawer, regionName, statusLabel } from '@/core/views/ui.js';
 import { ReviewService } from '@/modules/review/review.service.js';
 import { StorageService } from '@/core/storage/storage.service.js';
 import { IMAGE_MAX_BYTES, IMAGE_MAX_FILES, TraceabilityService, type UploadedImage } from './traceability.service.js';
@@ -18,6 +18,8 @@ const EVENT: Record<string, { label: string; icon: Parameters<typeof Icon>[0]['n
   delivered: { label: 'Đã giao', icon: 'PackageCheck' },
 };
 
+const SHOWN_EVENTS = 4;
+const IMAGE_GRID = 'grid grid-cols-2 gap-3 sm:grid-cols-3';
 const IMAGE_LABEL: Record<string, string> = { ripe: 'Quả chín', ripening: 'Đang chín', young: 'Quả non', flower: 'Hoa', fresh: 'Quả tươi', rotten: 'Quả hỏng', upload: 'Tải lên' };
 const IMAGE_TONE: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> = { ripe: 'success', fresh: 'success', ripening: 'warning', young: 'neutral', flower: 'neutral', rotten: 'danger' };
 
@@ -67,6 +69,42 @@ export class TraceabilityController {
     const reviews = await this.reviews.list({ batchCode: b.batch_code });
     const latest = t.inspections[0];
     const images = (t.doc?.images ?? []) as { file: string; taken_at?: string; label?: string; source?: string; license?: string; author?: string }[];
+    const events = t.timeline.map((e, i) => {
+      const ev = EVENT[e.event] ?? { label: e.event, icon: 'Circle' as const };
+      const last = i === t.timeline.length - 1;
+      return (
+        <li class="relative flex gap-3 pb-5 last:pb-0">
+          {!last && <span class="absolute top-9 bottom-0 left-4 w-px bg-border-strong" aria-hidden="true"></span>}
+          <span class={`relative grid size-8 shrink-0 place-items-center rounded-full ${last ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground/70'}`}><Icon name={ev.icon} /></span>
+          <div class="min-w-0 flex-1 pt-1">
+            <div class="flex flex-wrap items-baseline gap-x-2">
+              <span class="font-medium">{ev.label}</span>
+              <span class="text-xs text-muted">{fmtDateTime(e.t)}</span>
+            </div>
+            {eventDetail(e) && <p class="mt-0.5 text-sm text-muted">{eventDetail(e)}</p>}
+          </div>
+        </li>
+      );
+    });
+    const pictures = images.map((im) => (
+      <li class="flex flex-col gap-1.5">
+        <a href={this.storage.url(im.file)} target="_blank" class="block overflow-hidden rounded-lg bg-background" data-tip={im.author ? `${im.author} · ${im.license}` : undefined} data-tip-always={im.author ? '' : undefined}>
+          <img src={this.storage.url(im.file)} alt={`${IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} · ${b.fruit} · lô ${b.batch_code}`} class="aspect-[4/3] w-full object-cover transition-transform duration-300 hover:scale-[1.03]" loading="lazy" />
+        </a>
+        <div class="flex items-center justify-between gap-2 text-xs text-muted">
+          <Badge tone={IMAGE_TONE[im.label ?? ''] ?? 'neutral'} label={IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} />
+          <span class="truncate">{im.source ? <a class="hover:text-foreground" href={im.source} target="_blank" rel="noopener">Nguồn</a> : fmtDateTime(im.taken_at)}</span>
+        </div>
+      </li>
+    ));
+    const trips = t.shipments.rows.map((s) => (
+      <li class="flex items-center gap-3 px-4 py-3 sm:px-5">
+        <a class="font-mono text-[13px] font-medium hover:text-primary" href={`/shipments/${s.region_id}/${s.id}`}>CH-{s.region_id}-{s.id}</a>
+        <Badge value={s.status} />
+        <span class="min-w-0 flex-1 truncate text-muted">{s.warehouse}</span>
+        <span class="tabular-nums">{fmtNum(s.qty_kg, 1)} kg</span>
+      </li>
+    ));
     return page(b.batch_code, '/batches', (
       <>
         <PageHeader
@@ -81,60 +119,30 @@ export class TraceabilityController {
               {t.timeline.length === 0 ? (
                 <Empty>Chưa có sự kiện nào.</Empty>
               ) : (
-                <ol class="flex flex-col">
-                  {t.timeline.map((e, i) => {
-                    const ev = EVENT[e.event] ?? { label: e.event, icon: 'Circle' as const };
-                    const last = i === t.timeline.length - 1;
-                    return (
-                      <li class="relative flex gap-3 pb-5 last:pb-0">
-                        {!last && <span class="absolute top-9 bottom-0 left-4 w-px bg-border-strong" aria-hidden="true"></span>}
-                        <span class={`relative grid size-8 shrink-0 place-items-center rounded-full ${last ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground/70'}`}><Icon name={ev.icon} /></span>
-                        <div class="min-w-0 flex-1 pt-1">
-                          <div class="flex flex-wrap items-baseline gap-x-2">
-                            <span class="font-medium">{ev.label}</span>
-                            <span class="text-xs text-muted">{fmtDateTime(e.t)}</span>
-                          </div>
-                          {eventDetail(e) && <p class="mt-0.5 text-sm text-muted">{eventDetail(e)}</p>}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                <>
+                  {events.length > SHOWN_EVENTS && <More label={`Xem ${events.length - SHOWN_EVENTS} sự kiện trước`}><ol class="flex flex-col pb-5">{events.slice(0, -SHOWN_EVENTS)}</ol></More>}
+                  <ol class="flex flex-col">{events.slice(-SHOWN_EVENTS)}</ol>
+                </>
               )}
             </Card>
             <Card title={`Hình ảnh lô${images.length ? ` · ${images.length}` : ''}`} action={t.synced && <button type="button" class={btn.outline} onclick={openDrawer('upload')}><Icon name="ImagePlus" />Tải ảnh lên</button>}>
               {images.length === 0 ? (
                 <Empty>Lô chưa có ảnh nào.</Empty>
               ) : (
-                <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-4">
-                  {images.map((im) => (
-                    <li class="flex flex-col gap-1.5">
-                      <a href={this.storage.url(im.file)} target="_blank" class="block overflow-hidden rounded-lg bg-background" data-tip={im.author ? `${im.author} · ${im.license}` : undefined} data-tip-always={im.author ? '' : undefined}>
-                        <img src={this.storage.url(im.file)} alt={`${IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} · ${b.fruit} · lô ${b.batch_code}`} class="aspect-[4/3] w-full object-cover transition-transform duration-300 hover:scale-[1.03]" loading="lazy" />
-                      </a>
-                      <div class="flex items-center justify-between gap-2 text-xs text-muted">
-                        <Badge tone={IMAGE_TONE[im.label ?? ''] ?? 'neutral'} label={IMAGE_LABEL[im.label ?? 'upload'] ?? 'Ảnh'} />
-                        <span class="truncate">{im.source ? <a class="hover:text-foreground" href={im.source} target="_blank" rel="noopener">Nguồn</a> : fmtDateTime(im.taken_at)}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul class={IMAGE_GRID}>{pictures.slice(0, 3)}</ul>
+                  {pictures.length > 3 && <More label={`Xem tất cả ${pictures.length} ảnh`}><ul class={IMAGE_GRID}>{pictures.slice(3)}</ul></More>}
+                </>
               )}
             </Card>
             <Card title="Các chuyến đã chở lô" flush>
               {t.shipments.rows.length === 0 ? (
                 <Empty>Lô chưa được xuất đi.</Empty>
               ) : (
-                <ul class="divide-y divide-border">
-                  {t.shipments.rows.map((s) => (
-                    <li class="flex items-center gap-3 px-4 py-3 sm:px-5">
-                      <a class="font-mono text-[13px] font-medium hover:text-primary" href={`/shipments/${s.region_id}/${s.id}`}>CH-{s.region_id}-{s.id}</a>
-                      <Badge value={s.status} />
-                      <span class="min-w-0 flex-1 truncate text-muted">{s.warehouse}</span>
-                      <span class="tabular-nums">{fmtNum(s.qty_kg, 1)} kg</span>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul class="divide-y divide-border">{trips.slice(0, 3)}</ul>
+                  {trips.length > 3 && <div class="border-t border-border"><More label={`Xem tất cả ${trips.length} chuyến`}><ul class="divide-y divide-border border-t border-border">{trips.slice(3)}</ul></More></div>}
+                </>
               )}
             </Card>
           </div>
@@ -175,7 +183,7 @@ export class TraceabilityController {
               {reviews.length === 0 ? (
                 <p class="text-sm text-muted">Lô chưa có đánh giá nào.</p>
               ) : (
-                <ul class="flex max-h-80 flex-col gap-3 overflow-y-auto text-sm">
+                <ul class="flex max-h-60 flex-col gap-3 overflow-y-auto text-sm">
                   {reviews.map((r) => (
                     <li class="flex flex-col gap-1">
                       <span class="flex items-center justify-between gap-2 text-xs text-muted"><Stars value={Number(r.rating)} />{fmtDate(r.created_at)}</span>

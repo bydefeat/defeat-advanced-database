@@ -58,24 +58,24 @@ export class DashboardController {
           { label: 'Đơn đang mở', value: fmtNum(open), hint: `${fmtNum(k.ordersByStatus.shipped ?? 0)} đơn đang giao` },
           { label: 'Đánh giá trung bình', value: k.avgRating ? `${fmtNum(k.avgRating, 2)} / 5` : '—', hint: `${fmtNum(k.reviews)} đánh giá` },
         ]} />
-        <Card title={todo ? `Cần xử lý · ${todo}` : 'Cần xử lý'} flush>
-          {todo === 0 ? (
-            <p class="flex items-center gap-2 px-4 py-4 text-sm text-muted sm:px-5"><Icon name="CircleCheck" class="size-4 text-emerald-600" />Không có kho vượt ngưỡng, đơn chờ lâu hay chuyến chạy quá {24} giờ.</p>
-          ) : (
-            <>
-              <ul class="divide-y divide-border">{groups.map((g) => g[0])}</ul>
-              {todo > groups.length && <div class="border-t border-border"><More label={`Xem tất cả ${todo} mục`}><ul class="divide-y divide-border border-t border-border">{groups.flatMap((g) => g.slice(1))}</ul></More></div>}
-            </>
-          )}
-        </Card>
-        <div class="grid gap-4 xl:grid-cols-3">
-          <Card title="Doanh thu 12 tháng theo miền (tỷ đồng)" class="xl:col-span-2">
+        <div class="grid items-start gap-4 xl:grid-cols-3">
+          <Card title={todo ? `Cần xử lý · ${todo}` : 'Cần xử lý'} flush>
+            {todo === 0 ? (
+              <p class="flex items-center gap-2 px-4 py-4 text-sm text-muted sm:px-5"><Icon name="CircleCheck" class="size-4 text-emerald-600" />Không có kho vượt ngưỡng, đơn chờ lâu hay chuyến chạy quá {24} giờ.</p>
+            ) : (
+              <>
+                <ul class="divide-y divide-border">{groups.map((g) => g[0])}</ul>
+                {todo > groups.length && <div class="border-t border-border"><More label={`Xem tất cả ${todo} mục`}><ul class="max-h-80 divide-y divide-border overflow-y-auto border-t border-border">{groups.flatMap((g) => g.slice(1))}</ul></More></div>}
+              </>
+            )}
+          </Card>
+          <Card title="Doanh thu 12 tháng (tỷ đồng)">
             {months.length === 0 ? (
               <p class="py-16 text-center text-sm text-muted">Chưa có đơn hàng nào trong 12 tháng qua.</p>
             ) : (
               <Chart
                 id="revenue"
-                height={300}
+                height={260}
                 options={{
                   chart: { type: 'bar', stacked: true },
                   colors: REGION_SHADES,

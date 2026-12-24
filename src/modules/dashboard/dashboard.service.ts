@@ -27,13 +27,13 @@ const KPI_SQL = `
       select o.id, c.name customer, o.status, o.order_date, o.total_vnd from orders o
       join customer c on c.region_id = o.region_id and c.id = o.customer_id
       where o.status in ('pending','processing') and o.order_date < now() - interval '${STALE_ORDER_DAYS} days'
-      order by o.order_date limit 5) x) stale,
+      order by o.order_date) x) stale,
     (select coalesce(json_agg(x), '[]') from (
       select s.id, w.name warehouse, v.plate, s.depart_at from shipment s
       join warehouse w on w.region_id = s.region_id and w.id = s.from_warehouse_id
       left join vehicle v on v.id = s.vehicle_id
       where s.status = 'in_transit' and s.depart_at < now() - interval '${LATE_SHIPMENT_HOURS} hours'
-      order by s.depart_at limit 5) x) late`;
+      order by s.depart_at) x) late`;
 
 @Injectable()
 export class DashboardService {
@@ -60,8 +60,8 @@ export class DashboardService {
       batches: shards.rows.reduce((s, r) => s + r.batches, 0),
       ordersByStatus: statusTotals,
       revenue: tag((r) => r.revenue),
-      staleOrders: tag((r) => r.stale).sort((a, b) => +new Date(a.order_date) - +new Date(b.order_date)).slice(0, 5),
-      lateShipments: tag((r) => r.late).sort((a, b) => +new Date(a.depart_at) - +new Date(b.depart_at)).slice(0, 5),
+      staleOrders: tag((r) => r.stale).sort((a, b) => +new Date(a.order_date) - +new Date(b.order_date)),
+      lateShipments: tag((r) => r.late).sort((a, b) => +new Date(a.depart_at) - +new Date(b.depart_at)),
       hotWarehouses,
       avgRating: rating[0]?.avg ?? null,
       reviews: rating[0]?.n ?? 0,
